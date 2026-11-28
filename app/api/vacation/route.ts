@@ -3,6 +3,7 @@ import { withPerf } from "@/lib/perf";
 import {
   getActiveVacation,
   getUpcomingVacation,
+  getVacationHistory,
   startVacation,
   endVacationNow,
   resolveUser,
@@ -17,8 +18,12 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 async function GETHandler(req: Request) {
   const user = resolveUser(new URL(req.url).searchParams.get("user"));
-  const [active, upcoming] = await Promise.all([getActiveVacation(user), getUpcomingVacation(user)]);
-  return NextResponse.json({ active, upcoming });
+  const [active, upcoming, history] = await Promise.all([
+    getActiveVacation(user),
+    getUpcomingVacation(user),
+    getVacationHistory(user),
+  ]);
+  return NextResponse.json({ active, upcoming, history });
 }
 
 async function POSTHandler(req: Request) {

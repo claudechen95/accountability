@@ -253,6 +253,8 @@ A plain list of habits to pause can't express the middle — "the gym's off but 
 
 `weeksInRange` / `mondayOfWeekKey` in `lib/dates.ts` are what the planner and the route agree on for "which weeks does this trip touch". A window can be scheduled for a future `startDate`: `getActiveVacation` only returns it once `startDate <= today`, `getUpcomingVacation` surfaces it before then. `endVacationNow` trims an active window to end yesterday (preserving vacation-day history) or deletes a not-yet-started one outright. `startVacation` replaces any window that hasn't fully ended — only one is in flight at a time.
 
+**Every save is also appended to `vacation-history`, read back by `getVacationHistory`.** `settings:vacation` only ever holds the live window, and the planner never prefills a habit's existing choice, so re-opening it to fix one thing means re-deciding every habit for every week from a blank form — a resave silently replaces the whole plan, including any reduced (not skipped) targets, with nothing left to show what a week was actually asked for before the edit. The history page's collapsible "Vacation plans" section reads this log back.
+
 ## Writing a meeting up from its recording (Fathom)
 
 "🎙️ Write up a recorded meeting" at the bottom of the notes tab takes a Fathom share link and writes **last week's note for both Alan and Claude at once**.

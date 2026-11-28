@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from "vitest";
 import { fakeRedis } from "./redis-fake";
 import { POST as vacationPOST } from "@/app/api/vacation/route";
-import { getStreak, getNudgeCandidates, getGoalHistories, getGoalStatuses } from "@/lib/kv";
+import { getStreak, getNudgeCandidates, getGoalHistories, getGoalStatuses, getVacationHistory } from "@/lib/kv";
 import { getPendingNudges } from "@/lib/nudges";
 import type { Goal } from "@/lib/types";
 
@@ -231,6 +231,29 @@ describe("scoring a planned vacation week", () => {
     expect(day.vacation).toBe(true);
     expect(day.done).toBe(false);
   });
+
+  // A plan is decided a whole week at a time, so a trip ending mid-week (anything but a Sunday)
+  // must not hand the rest of that same week back to the normal target - the user never
+  // decided "paused Monday–Wednesday, normal Thursday on", they decided for the week.
+  it("keeps a planned week's target past the trip's own endDate, for the rest of that week", async () => {
+    const protein = goal({ id: "protein", name: "Protein", frequency: "daily", targetCount: 1 });
+    setGoals(protein);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-24",
+        endDate: "2026-08-25", // trip ends Tuesday, mid-week; today (Wed the 26th) is already past it
+        goalIds: ["protein"],
+        plan: [{ week: "2026-W35", goals: { protein: { targetCount: 0 } } }],
+      },
+    ]);
+
+    const [{ entries }] = await getGoalHistories(U);
+    const afterTripEnded = entries.find((e) => e.period === TODAY)!; // Wed 26th
+    expect(afterTripEnded.vacation).toBe(true);
+
+    const [status] = await getGoalStatuses(U);
+    expect(status.periodTarget).toBe(0); // not back to the normal daily target of 1
+  });
 });
 
 describe("nudges during a planned vacation week", () => {
@@ -289,5 +312,31 @@ describe("nudges during a planned vacation week", () => {
     seedVacation({ startDate: "2026-08-24", endDate: "2026-08-30", goalIds: ["piano"] });
 
     expect(await getNudgeCandidates(TODAY, U)).toEqual([]);
+  });
+});
+
+describe("vacation plan history", () => {
+  const WEEK1 = "2026-W36"; // Mon 31 Aug
+  const span = { startDate: "2026-08-31", endDate: "2026-09-06" };
+
+  // `settings:vacation` only ever holds the live window - the planner never prefills a habit's
+  // existing choice, so re-opening it to fix one thing means re-deciding everything, and a resave
+  // replaces the plan outright. Without a log, a reduced (not skipped) target chosen the first
+  // time is unrecoverable the moment the plan is saved again.
+  it("keeps the first save's reduced target even after a resave overwrites it with a skip", async () => {
+    setGoals(goal());
+
+    await post({ ...span, plan: [{ week: WEEK1, goals: { piano: { targetCount: 1 } } }] });
+    await post({ ...span, plan: [{ week: WEEK1, goals: { piano: { targetCount: 0 } } }] });
+
+    const [live] = (await fakeRedis.get<{ plan: { goals: Record<string, { targetCount: number }> }[] }[]>(
+      `${U}:settings:vacation`
+    ))!;
+    expect(live.plan[0].goals.piano.targetCount).toBe(0); // the live window only knows the latest save
+
+    const versions = await getVacationHistory(U);
+    expect(versions).toHaveLength(2);
+    expect(versions[0].plan[0].goals.piano.targetCount).toBe(1); // but the log still has it
+    expect(versions[1].plan[0].goals.piano.targetCount).toBe(0);
   });
 });

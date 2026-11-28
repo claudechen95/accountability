@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import type { Goal, TargetChange } from "@/lib/types";
+import type { VacationPlanVersion } from "@/lib/kv";
 import { buildTargetTrend, daysBetween, monthTicks, targetLevels } from "@/lib/target-history";
+import { mondayOfWeekKey, addDaysToDateStr } from "@/lib/dates";
 import { timedFetch, logFirstData } from "@/lib/client-perf";
 
 const PST = "America/Los_Angeles";
@@ -479,6 +481,88 @@ function GraduatedSection({ histories }: { histories: GoalHistory[] }) {
   );
 }
 
+function fmtMonthDay(date: string): string {
+  return new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function weekRangeLabel(week: string): string {
+  const monday = mondayOfWeekKey(week);
+  return `${fmtMonthDay(monday)} – ${fmtMonthDay(addDaysToDateStr(monday, 6))}`;
+}
+
+function vacationGoalLabel(goal: Goal | undefined, targetCount: number): string {
+  if (!goal) return `${targetCount}`;
+  if (targetCount === 0) return `${goal.emoji} skip`;
+  return `${goal.emoji} ${targetCount}x${goal.frequency === "daily" ? "/day" : "/wk"}`;
+}
+
+/**
+ * Every plan a vacation was ever saved with, oldest edit first within each trip. `settings:vacation`
+ * only ever holds the live window - a later edit replaces it outright, with nothing left to show
+ * what a given week was actually asked for before that edit. This reads the append-only log
+ * instead, so a reduced (not skipped) target doesn't vanish the moment the plan changes again.
+ */
+function VacationHistorySection({
+  versions,
+  goalsById,
+}: {
+  versions: VacationPlanVersion[];
+  goalsById: Map<string, Goal>;
+}) {
+  const [open, setOpen] = useState(false);
+  const ordered = [...versions].sort((a, b) => b.savedAt - a.savedAt);
+
+  return (
+    <section className="pt-2">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:text-sky-800 transition-colors"
+      >
+        <span aria-hidden>🌴</span>
+        <span>Vacation plans · {ordered.length}</span>
+        <svg
+          className={`w-3 h-3 transition-transform duration-200 ${open ? "" : "-rotate-90"}`}
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          aria-hidden
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 4.5L6 7.5L9 4.5" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="space-y-3 mt-3">
+          {ordered.map((v, i) => (
+            <div key={i} className="rounded-xl border border-gray-200 bg-white p-3">
+              <p className="text-xs font-semibold text-gray-700">
+                {fmtMonthDay(v.startDate)} – {fmtMonthDay(v.endDate)}
+              </p>
+              <p className="text-[10px] text-gray-400 mb-2">
+                saved {new Date(v.savedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+              </p>
+              <div className="space-y-1">
+                {v.plan.map((week) => (
+                  <div key={week.week}>
+                    <p className="text-[11px] text-gray-500">{weekRangeLabel(week.week)}</p>
+                    <p className="text-xs text-gray-700 leading-relaxed">
+                      {Object.entries(week.goals)
+                        .map(([id, g]) => vacationGoalLabel(goalsById.get(id), g.targetCount))
+                        .join("  ")}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 interface BackfillTarget {
   goalId: string;
   goalName: string;
@@ -499,8 +583,18 @@ export function HistoryPage({
   const [error, setError] = useState<string | null>(null);
   const [backfillTarget, setBackfillTarget] = useState<BackfillTarget | null>(null);
   const [backfillSaving, setRetroSaving] = useState(false);
+  const [vacationHistory, setVacationHistory] = useState<VacationPlanVersion[]>([]);
 
   const q = userId ? `?user=${encodeURIComponent(userId)}` : "";
+
+  // Secondary to the grids above, so a plain client fetch (rather than a server-rendered prop)
+  // is enough - it's read occasionally, not on every page load.
+  useEffect(() => {
+    timedFetch(`/api/vacation${q}`)
+      .then((r) => r.json())
+      .then((d) => setVacationHistory(d.history ?? []))
+      .catch(() => {});
+  }, [q]);
 
   // Graduated habits sink below the tracked ones rather than sitting wherever storage order puts
   // them, the same way the home screen lifts them out of the list onto the trophy shelf.
@@ -585,6 +679,12 @@ export function HistoryPage({
             <GoalHistoryCard key={gh.goal.id} goalHistory={gh} onBackfill={handleBackfill} />
           ))}
           {graduated.length > 0 && <GraduatedSection histories={graduated} />}
+          {vacationHistory.length > 0 && (
+            <VacationHistorySection
+              versions={vacationHistory}
+              goalsById={new Map(history.map((gh) => [gh.goal.id, gh.goal]))}
+            />
+          )}
         </div>
       )}
 

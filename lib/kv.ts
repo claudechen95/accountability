@@ -109,6 +109,24 @@ export interface VacationWindow {
   plan?: VacationWeekPlan[];
 }
 
+// Every save of a plan, appended rather than overwritten. `settings:vacation` only ever holds
+// the live window - scheduling fresh "always replaces any window that hasn't fully ended yet" -
+// and the planner never prefills a habit's existing choice, so re-opening it to fix one thing
+// means re-deciding everything. Without this log, whatever a habit was actually asked for that
+// week is gone the moment the plan is edited again, with nothing left to show it ever existed.
+export interface VacationPlanVersion {
+  startDate: string;
+  endDate: string;
+  plan: VacationWeekPlan[];
+  savedAt: number;
+}
+
+export async function getVacationHistory(userId?: string): Promise<VacationPlanVersion[]> {
+  const key = k(userId, "vacation-history");
+  const raw = await kv.lrange<string | VacationPlanVersion>(key, 0, -1);
+  return raw.map((entry) => (typeof entry === "string" ? JSON.parse(entry) : entry));
+}
+
 // A window with no plan pauses the habits it lists outright, which is the same thing as planning
 // them at 0 for every week it covers. Collapsing the two here is what lets the readers below -
 // the vacation grid colour, the target resolver and the nudge overrides - each be one lookup.
@@ -120,12 +138,18 @@ function vacationPlanFor(
   dateStr: string,
   windows: VacationWindow[]
 ): VacationGoalPlan | null {
+  const week = weekKeyForDate(dateStr);
   for (const w of windows) {
+    // A plan is decided a whole week at a time, so once a week has an entry it governs every
+    // day of that week - including the tail of a trip's last week, which runs past the window's
+    // own `endDate` whenever the trip doesn't end on a Sunday. Checked before the date range for
+    // exactly that reason: gating on `endDate` first would silently hand those days back to the
+    // habit's normal target, which is not what was planned for that week.
+    const entry = w.plan?.find((p) => p.week === week)?.goals[goalId];
+    if (entry) return entry;
     if (dateStr < w.startDate || dateStr > w.endDate) continue;
     // A habit created after the plan was written has no entry in it, so it falls back to the
     // window's own list rather than being silently treated as planned-and-kept.
-    const entry = w.plan?.find((p) => p.week === weekKeyForDate(dateStr))?.goals[goalId];
-    if (entry) return entry;
     if (w.goalIds.includes(goalId)) return PAUSED_FOR_WEEK;
   }
   return null;
@@ -215,6 +239,7 @@ export async function startVacation(
   past.push(window);
   await kv.set(k(userId, "settings:vacation"), past);
   invalidate(k(userId, "settings:vacation"));
+  await kv.rpush(k(userId, "vacation-history"), JSON.stringify({ startDate, endDate, plan, savedAt: Date.now() }));
   return window;
 }
 
