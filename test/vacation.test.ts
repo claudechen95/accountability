@@ -253,6 +253,34 @@ describe("scoring a planned vacation week", () => {
 
     const [status] = await getGoalStatuses(U);
     expect(status.periodTarget).toBe(0); // not back to the normal daily target of 1
+    expect(status.vacationOverride).toBe(true);
+  });
+
+  // The UI's only sign that a week's number isn't the habit's normal one. Must stay true for a
+  // reduced-but-nonzero week, not just a paused one, and for the tail of a trip's last week once
+  // its own endDate has passed - both cases that otherwise look identical to a real target.
+  it("flags a vacation-governed period even when it's kept at a nonzero target", async () => {
+    setGoals(goal({ targetCount: 3 }));
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-24",
+        endDate: "2026-08-25", // ends Tuesday; today (Wed the 26th) is already past it
+        goalIds: [],
+        plan: [{ week: "2026-W35", goals: { piano: { targetCount: 1 } } }],
+      },
+    ]);
+
+    const [status] = await getGoalStatuses(U);
+    expect(status.periodTarget).toBe(1);
+    expect(status.vacationOverride).toBe(true);
+  });
+
+  it("does not flag an ordinary week with no vacation plan", async () => {
+    setGoals(goal({ targetCount: 3 }));
+
+    const [status] = await getGoalStatuses(U);
+    expect(status.periodTarget).toBe(3);
+    expect(status.vacationOverride).toBe(false);
   });
 });
 

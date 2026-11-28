@@ -616,7 +616,6 @@ function GoalCard({
   onGraduate,
   onSnoozeGraduation,
   loading,
-  paused,
   dragHandleProps,
 }: {
   goal: GoalStatus;
@@ -627,7 +626,6 @@ function GoalCard({
   onGraduate: (id: string) => void;
   onSnoozeGraduation: (id: string) => void;
   loading: boolean;
-  paused?: boolean;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement> & { ref?: React.Ref<HTMLButtonElement> };
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -637,8 +635,12 @@ function GoalCard({
   const doneCircle = isHandled(goal);
   const label = goal.frequency === "daily" ? "today" : "this week";
   // A paused vacation week stores 0. Fall back to the standing target so the card still
-  // describes the habit; the paused badge is what says this week isn't asking for it.
+  // describes the habit; the badge below is what says this week isn't asking for the normal
+  // number. `vacationOverride` is checked against the plan's own week, not against whether a
+  // window is "active" by literal date, so it still shows on the tail of a trip's last week
+  // after the trip's own end date has passed.
   const asked = goal.periodTarget > 0 ? goal.periodTarget : goal.targetCount;
+  const onVacationPlan = goal.vacationOverride;
 
   return (
     <div
@@ -676,9 +678,12 @@ function GoalCard({
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <StreakBadge streak={goal.streak} />
-            {paused && (
+            {onVacationPlan && (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
-                🌴 paused
+                {/* `asked` is the display fallback for a paused week (falls back to the standing
+                    target so the subtitle still reads), so it's never 0 - checking it here would
+                    report every paused habit as a kept one. `periodTarget` is the raw number. */}
+                🌴 {goal.periodTarget === 0 ? "paused" : `vacation target: ${asked}x`}
               </span>
             )}
           </div>
@@ -909,8 +914,6 @@ export function HomePage({
     initialVacation?.upcoming ?? null
   );
   const [vacationFormOpen, setVacationFormOpen] = useState(false);
-
-  const isGoalPaused = (goalId: string) => !!vacation?.goalIds.includes(goalId);
 
   const q = userId ? `?user=${encodeURIComponent(userId)}` : "";
 
@@ -1399,7 +1402,6 @@ export function HomePage({
                     onGraduate={(id) => postGraduation(id, "graduate")}
                     onSnoozeGraduation={(id) => postGraduation(id, "snooze")}
                     loading={loading}
-                    paused={isGoalPaused(goal.id)}
                   />
                 )
               )}

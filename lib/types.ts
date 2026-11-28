@@ -115,6 +115,12 @@ export interface GoalStatus extends NudgeCandidate {
   // target; otherwise this is `targetCount`. The stored target stays on the habit
   // so editing it during a trip does not save the vacation number as the new normal.
   periodTarget: number;
+  // True whenever `periodTarget` came from a vacation plan rather than from `targetCount` -
+  // including a reduced-but-nonzero week, which otherwise looks exactly like a lowered standing
+  // target with nothing to say it's temporary. Checked by the plan's own week, not by whether a
+  // window is "active" by literal date, so it still holds for the tail of a trip's last week
+  // after the trip's own end date has passed.
+  vacationOverride: boolean;
   streak: number;
   reflection: ReflectionPrompt | null;
   // The run is long enough to offer graduation and the user hasn't waved the offer off yet.

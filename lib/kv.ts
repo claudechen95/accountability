@@ -155,6 +155,11 @@ function vacationPlanFor(
   return null;
 }
 
+/** Whether a vacation plan - of any kind, paused or kept - governs this habit on this day. */
+function isVacationPlanned(goalId: string, dateStr: string, windows: VacationWindow[]): boolean {
+  return vacationPlanFor(goalId, dateStr, windows) !== null;
+}
+
 /**
  * Whether this day is excused for this habit - neutral in the grid, and neither counted nor
  * broken by any streak walk. A vacation week the user chose to keep the habit running in is
@@ -794,6 +799,7 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
           ...goal,
           completedThisPeriod: goal.targetCount,
           periodTarget: goal.targetCount,
+          vacationOverride: false,
           isDone: true,
           streak: goal.graduatedRun ?? 0,
           todayCount: 0,
@@ -812,11 +818,13 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
       ]);
       // A vacation week substitutes its own target. Zero is "paused", not "already done".
       // The stored target stays on the habit so the editor cannot persist the vacation number.
-      const periodTarget = targetOn(goal, changes, getTodayDate(), windows).targetCount;
+      const todayStr = getTodayDate();
+      const periodTarget = targetOn(goal, changes, todayStr, windows).targetCount;
       return {
         ...goal,
         completedThisPeriod: completed,
         periodTarget,
+        vacationOverride: isVacationPlanned(goal.id, todayStr, windows),
         isDone: periodTarget > 0 && completed >= periodTarget,
         streak,
         todayCount,
