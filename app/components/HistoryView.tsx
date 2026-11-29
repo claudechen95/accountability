@@ -57,6 +57,7 @@ function BackfillModal({
   onConfirm,
   onCancel,
   saving,
+  error,
 }: {
   period: string;
   goalName: string;
@@ -65,6 +66,7 @@ function BackfillModal({
   onConfirm: () => void;
   onCancel: () => void;
   saving: boolean;
+  error?: string | null;
 }) {
   useEffect(() => {
     document.body.style.overflow = "hidden";
@@ -99,6 +101,7 @@ function BackfillModal({
           <p className="text-sm text-gray-700">Mark this day as completed?</p>
           <p className="text-xs text-gray-400">Use this if you did it but forgot to log at the time.</p>
         </div>
+        {error && <p className="text-xs text-red-600">{error}</p>}
         <div className="flex gap-2">
           <button
             onClick={onConfirm}
@@ -583,6 +586,7 @@ export function HistoryPage({
   const [error, setError] = useState<string | null>(null);
   const [backfillTarget, setBackfillTarget] = useState<BackfillTarget | null>(null);
   const [backfillSaving, setRetroSaving] = useState(false);
+  const [backfillError, setBackfillError] = useState<string | null>(null);
   const [vacationHistory, setVacationHistory] = useState<VacationPlanVersion[]>([]);
 
   const q = userId ? `?user=${encodeURIComponent(userId)}` : "";
@@ -627,6 +631,7 @@ export function HistoryPage({
   const handleBackfill = (goalId: string, period: string) => {
     const gh = history.find((h) => h.goal.id === goalId);
     if (!gh) return;
+    setBackfillError(null);
     setBackfillTarget({
       goalId,
       period,
@@ -639,15 +644,19 @@ export function HistoryPage({
   const confirmBackfill = async () => {
     if (!backfillTarget) return;
     setRetroSaving(true);
+    setBackfillError(null);
     try {
-      await timedFetch(`/api/checkins${q}`, {
+      const res = await timedFetch(`/api/checkins${q}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ goalId: backfillTarget.goalId, date: backfillTarget.period }),
       });
+      if (!res.ok) throw new Error("Backfill failed");
       setBackfillTarget(null);
       setLoading(true);
       loadHistory();
+    } catch {
+      setBackfillError("Couldn't save that. Try again.");
     } finally {
       setRetroSaving(false);
     }
@@ -697,6 +706,7 @@ export function HistoryPage({
           onConfirm={confirmBackfill}
           onCancel={() => setBackfillTarget(null)}
           saving={backfillSaving}
+          error={backfillError}
         />
       )}
     </main>

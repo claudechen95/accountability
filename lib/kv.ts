@@ -952,6 +952,30 @@ export async function addCheckIn(goalId: string, date?: string, userId?: string)
   return { count: newCount };
 }
 
+/**
+ * Marks a past day done: tops it up to the target that day was scored against, which is what the
+ * history grid's "mark this day as completed" promises. A single check-in is not enough for a
+ * habit that asks for several a day - the cell would stay gray and the tap would look like it did
+ * nothing. A day already at its target is left alone, so a repeated tap can't overshoot.
+ */
+export async function backfillDay(goalId: string, date: string, userId?: string): Promise<{ count: number }> {
+  const goals = await getGoals(userId);
+  const goal = goals.find((g) => g.id === goalId);
+  if (!goal) throw new Error("Goal not found");
+
+  const [current, changes, windows] = await Promise.all([
+    readCheckin(goalId, date, userId),
+    getTargetHistory(goalId, userId),
+    getVacationWindows(userId),
+  ]);
+  const target = targetOn(goal, changes, date, windows);
+  // Same rule `buildHistory` colours the cell by.
+  const needed = target.frequency === "daily" ? target.targetCount : Math.min(1, target.targetCount);
+  let count = current;
+  for (; count < needed; count++) await addCheckIn(goalId, date, userId);
+  return { count };
+}
+
 export async function undoCheckIn(goalId: string, userId?: string): Promise<{ count: number }> {
   const goals = await getGoals(userId);
   const goal = goals.find((g) => g.id === goalId);

@@ -191,7 +191,7 @@ interface Goal {
 
 - **Goal ordering:** drag-and-drop via `@dnd-kit`; done goals sink to the bottom. Persisted via `PATCH /api/goals` with `{ orderedIds }`.
 - **Pull to refresh:** pulling down from the top of a page reloads it. The installed app has no reload button, and moving between tabs keeps the version already open, so this is how a new version arrives without quitting. A pull that starts on a button, a link, a field, or an open sheet is left alone, and so is a sideways drag. The home-screen icon is a copy the phone made when the app was added, and this reload does not replace it.
-- **Backfill:** clicking a missed (gray) history cell logs it for that date — `POST /api/checkins` accepts `{ goalId, date }`.
+- **Backfill:** clicking a missed (gray) history cell marks that day done — `POST /api/checkins` accepts `{ goalId, date }` and tops the day up to the target it was scored against (`backfillDay`), so a habit asking 6 a day turns green in one tap and a repeat tap adds nothing. A failed save keeps the sheet open with a message.
 - **Streak units:** the history card labels the streak "day streak" or "week streak" per `goal.frequency`; a bare "🔥 9" over a three-month grid reads as weeks.
 - **Weekly streaks** are counted in weeks. `getWeeklyStreak()` walks back 52.
 
@@ -406,6 +406,7 @@ The fake **records every command** in `fakeRedis.calls` (as `"<command> <keys>"`
 | `tabs` | nav visibility, and an empty hidden set storing as absent |
 | `push` | subscription allowlist, the manifest start path, and a reminder delivered beside the text (including a person with no phone) |
 | `checkin-push` | a live check-in reaches the partner's devices under its own tag; ntfy only when that push doesn't land |
+| `backfill` | a dated check-in filling the day to the target it had then, idempotently, and graduated habits still refused |
 | `pull` | how far a finger has to travel before a pull reloads, and a sideways drag not counting |
 
 **`nudge-ladder`** is the one suite that drives an API route rather than the data layer. It replays a PST day at the real cron cadence (a POST every 10 simulated minutes) with Sendblue and Twilio mocked, asserting the exact transcript of what went out and when. The clock is the input under test, so ticks set the system time and let the route read it. Ticks past midnight are logged as `24:10` rather than `00:10`, so a transcript sorts in ladder order — the same reason `lib/nudges.ts` counts in minutes. The Twilio mock is a knob for what the *called party* did (`reached`/`missed`/`pending`), since that outcome is the only thing driving the retry loop.

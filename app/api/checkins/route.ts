@@ -3,6 +3,7 @@ import { withPerf } from "@/lib/perf";
 import { notifyCheckIn } from "@/lib/checkin-notify";
 import {
   addCheckIn,
+  backfillDay,
   undoCheckIn,
   resolveUser,
   GraduatedGoalError,
@@ -12,7 +13,7 @@ async function POSTHandler(req: Request) {
   try {
     const user = resolveUser(new URL(req.url).searchParams.get("user"));
     const { goalId, date } = await req.json();
-    const result = await addCheckIn(goalId, date, user);
+    const result = date ? await backfillDay(goalId, date, user) : await addCheckIn(goalId, undefined, user);
     // Awaited so the send finishes before the serverless isolate freezes. Returning first
     // drops the notification after the check-in has already saved.
     if (!date) await notifyCheckIn(goalId, user);
