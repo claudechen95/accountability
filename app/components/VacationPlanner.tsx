@@ -22,6 +22,7 @@ import { timedFetch } from "@/lib/client-perf";
 /** What the user has decided for one habit in one week. */
 interface Choice {
   targetCount: number;
+  perWeek?: boolean; // daily habits only: the count is for the whole week, not per day
   nudgeTime?: string;
   nudgeDays?: number[];
   nudgeEnabled?: boolean;
@@ -60,6 +61,11 @@ function HabitRow({
 
   const set = (over: Partial<Choice>) =>
     onChange({ targetCount: choice?.targetCount ?? keep, ...choice, ...over });
+  // Picking a preset or Skip puts the habit back on its own shape.
+  const preset = (targetCount: number) => {
+    setCustom(false);
+    onChange({ ...choice, targetCount, perWeek: undefined });
+  };
 
   const pill = (active: boolean) =>
     `px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
@@ -78,13 +84,13 @@ function HabitRow({
           {goal.name}
         </span>
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          <button type="button" className={pill(choice?.targetCount === 0)} onClick={() => { setCustom(false); set({ targetCount: 0 }); }}>
+          <button type="button" className={pill(choice?.targetCount === 0)} onClick={() => preset(0)}>
             Skip
           </button>
           <button
             type="button"
-            className={pill(decided && !custom && choice?.targetCount === keep)}
-            onClick={() => { setCustom(false); set({ targetCount: keep }); }}
+            className={pill(decided && !custom && choice?.targetCount === keep && !choice?.perWeek)}
+            onClick={() => preset(keep)}
           >
             {targetLabel(goal, keep)}
           </button>
@@ -103,14 +109,30 @@ function HabitRow({
           <input
             type="number"
             min={0}
-            max={goal.frequency === "daily" ? 20 : 7}
+            max={goal.frequency === "daily" && !choice?.perWeek ? 20 : 7}
             value={choice?.targetCount ?? keep}
             onChange={(e) => set({ targetCount: Math.max(0, Number(e.target.value) || 0) })}
             className="w-16 border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-300"
           />
-          <span className="text-xs text-gray-500">
-            {goal.frequency === "daily" ? "times a day" : "times that week"}
-          </span>
+          {goal.frequency === "daily" ? (
+            // A daily habit can be held to a count per day, or to a number of days in the week.
+            // The habit is only reshaped for this week; every other week keeps its own.
+            <select
+              value={choice?.perWeek ? "week" : "day"}
+              onChange={(e) =>
+                set({
+                  perWeek: e.target.value === "week" ? true : undefined,
+                  targetCount: Math.min(choice?.targetCount ?? keep, e.target.value === "week" ? 7 : 20),
+                })
+              }
+              className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-300"
+            >
+              <option value="day">times a day</option>
+              <option value="week">days that week</option>
+            </select>
+          ) : (
+            <span className="text-xs text-gray-500">times that week</span>
+          )}
         </div>
       )}
 

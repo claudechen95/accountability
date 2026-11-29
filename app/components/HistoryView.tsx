@@ -493,10 +493,11 @@ function weekRangeLabel(week: string): string {
   return `${fmtMonthDay(monday)} – ${fmtMonthDay(addDaysToDateStr(monday, 6))}`;
 }
 
-function vacationGoalLabel(goal: Goal | undefined, targetCount: number): string {
+function vacationGoalLabel(goal: Goal | undefined, targetCount: number, perWeek?: boolean): string {
   if (!goal) return `${targetCount}`;
   if (targetCount === 0) return `${goal.emoji} skip`;
-  return `${goal.emoji} ${targetCount}x${goal.frequency === "daily" ? "/day" : "/wk"}`;
+  const unit = perWeek || goal.frequency === "weekly" ? "/wk" : "/day";
+  return `${goal.emoji} ${targetCount}x${unit}`;
 }
 
 /**
@@ -552,7 +553,7 @@ function VacationHistorySection({
                     <p className="text-[11px] text-gray-500">{weekRangeLabel(week.week)}</p>
                     <p className="text-xs text-gray-700 leading-relaxed">
                       {Object.entries(week.goals)
-                        .map(([id, g]) => vacationGoalLabel(goalsById.get(id), g.targetCount))
+                        .map(([id, g]) => vacationGoalLabel(goalsById.get(id), g.targetCount, g.perWeek))
                         .join("  ")}
                     </p>
                   </div>

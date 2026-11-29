@@ -77,6 +77,21 @@ describe("history backfill", () => {
     expect(await cell()).toMatchObject({ count: 2, done: true });
   });
 
+  it("adds one check-in to a day in a week planned as days this week", async () => {
+    fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 1 })]);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-17",
+        endDate: "2026-08-23",
+        goalIds: [],
+        plan: [{ week: "2026-W34", goals: { g: { targetCount: 4, perWeek: true } } }],
+      },
+    ]);
+    await tap();
+    await tap();
+    expect(await cell("2026-08-20")).toMatchObject({ count: 1, done: true });
+  });
+
   it("still refuses a graduated habit", async () => {
     fakeRedis.seed(`${U}:goals`, [goal({ graduatedAt: "2026-08-10", graduatedRun: 30 })]);
     expect((await tap("g", "2026-08-05")).status).toBe(409);

@@ -115,6 +115,9 @@ export interface GoalStatus extends NudgeCandidate {
   // target; otherwise this is `targetCount`. The stored target stays on the habit
   // so editing it during a trip does not save the vacation number as the new normal.
   periodTarget: number;
+  // The shape this period is scored in. The habit's own `frequency`, except that a daily habit
+  // can be planned as "N days this week" for a vacation week, which makes it weekly for that week.
+  periodFrequency: "daily" | "weekly";
   // True whenever `periodTarget` came from a vacation plan rather than from `targetCount` -
   // including a reduced-but-nonzero week, which otherwise looks exactly like a lowered standing
   // target with nothing to say it's temporary. Checked by the plan's own week, not by whether a

@@ -368,3 +368,188 @@ describe("vacation plan history", () => {
     expect(versions[1].plan[0].goals.piano.targetCount).toBe(0);
   });
 });
+
+// A daily habit can be planned as "N days this week" for one week of a trip. That is the one place
+// a plan changes a habit's shape, so the day walk, the card, the ladder and the reflection prompt
+// each have to follow the week's shape rather than the habit's own. Weeks run Monday-Sunday: W35 is
+// the current one (Aug 24, today is Wed 26th), W34 is Aug 17, W33 Aug 10.
+describe("a daily habit planned as days this week", () => {
+  const tb = (over: Partial<Goal> = {}): Goal =>
+    goal({ id: "tb", name: "Time block", frequency: "daily", targetCount: 1, nudgeDays: [0, 1, 2, 3, 4, 5, 6], ...over });
+
+  const perWeek = (week: string, startDate: string, endDate: string, targetCount = 4) =>
+    seedVacation({
+      startDate,
+      endDate,
+      goalIds: [],
+      plan: [{ week, goals: { tb: { targetCount, perWeek: true } } }],
+    });
+
+  const day = (date: string) => fakeRedis.seed(`${U}:checkin:tb:${date}`, 1);
+
+  describe("the day streak", () => {
+    it("keeps the run through the open week and counts the days done in it", async () => {
+      const g = tb();
+      setGoals(g);
+      seedDays("tb", "2026-08-10", 14); // Aug 10-23, an unbroken run into the plan's week
+      day("2026-08-24");
+      day("2026-08-25"); // Wed is still open, Thu-Sun are ahead of it
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+
+      expect(await getStreak(g, U)).toBe(16);
+    });
+
+    it("treats the empty days of a closed week that reached its number as neutral", async () => {
+      const g = tb();
+      setGoals(g);
+      seedDays("tb", "2026-08-10", 7);
+      for (const d of ["2026-08-17", "2026-08-18", "2026-08-20", "2026-08-21"]) day(d); // 4 of 7
+      seedDays("tb", "2026-08-24", 3);
+      perWeek("2026-W34", "2026-08-17", "2026-08-23");
+
+      // 3 (this week) + 4 done days in W34 + 7 in W33. Without the branch the walk stopped dead
+      // at the first W34 day, because the week resolves as weekly.
+      expect(await getStreak(g, U)).toBe(14);
+    });
+
+    it("ends the run at a closed week that fell short of its number", async () => {
+      const g = tb();
+      setGoals(g);
+      seedDays("tb", "2026-08-10", 7);
+      day("2026-08-17");
+      day("2026-08-18"); // 2 of 4
+      seedDays("tb", "2026-08-24", 3);
+      perWeek("2026-W34", "2026-08-17", "2026-08-23");
+
+      expect(await getStreak(g, U)).toBe(3);
+    });
+  });
+
+  describe("the home card", () => {
+    it("reports the week's shape and counts days done, leaving the habit itself daily", async () => {
+      setGoals(tb());
+      seedDays("tb", "2026-08-24", 3); // Mon-Wed
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+
+      const [s] = await getGoalStatuses(U);
+      expect(s).toMatchObject({
+        frequency: "daily",
+        targetCount: 1,
+        periodFrequency: "weekly",
+        periodTarget: 4,
+        completedThisPeriod: 3,
+        isDone: false,
+        vacationOverride: true,
+      });
+
+      seedDays("tb", "2026-08-24", 4);
+      expect((await getGoalStatuses(U))[0].isDone).toBe(true);
+    });
+
+    it("leaves a daily habit with no per-week plan reading daily", async () => {
+      setGoals(tb({ targetCount: 2 }));
+      const [s] = await getGoalStatuses(U);
+      expect(s).toMatchObject({ periodFrequency: "daily", periodTarget: 2 });
+    });
+  });
+
+  describe("the grid", () => {
+    it("fills a day on one check-in, not the habit's per-day target", async () => {
+      setGoals(tb({ targetCount: 3 }));
+      day("2026-08-25");
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+
+      const [h] = await getGoalHistories(U);
+      expect(h.entries.find((e) => e.period === "2026-08-25")).toMatchObject({ count: 1, done: true });
+      // The week before is untouched: still held to 3 a day.
+      expect(h.entries.find((e) => e.period === "2026-08-18")).toMatchObject({ done: false });
+    });
+  });
+
+  describe("nudges", () => {
+    it("nudges it as a weekly habit until the week's number is reached", async () => {
+      setGoals(tb());
+      seedDays("tb", "2026-08-24", 2);
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+
+      const [c] = await getNudgeCandidates(TODAY, U);
+      expect(c).toMatchObject({ frequency: "weekly", targetCount: 4, completedThisPeriod: 2, todayCount: 0 });
+      expect(getPendingNudges([c], 3, 23 * 60)).toHaveLength(1);
+
+      seedDays("tb", "2026-08-24", 4);
+      const [done] = await getNudgeCandidates(TODAY, U);
+      expect(getPendingNudges([done], 3, 23 * 60)).toEqual([]);
+    });
+
+    it("stops nudging on a day the habit already has a check-in", async () => {
+      setGoals(tb());
+      seedDays("tb", "2026-08-24", 3); // includes today (Wed)
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+
+      const [c] = await getNudgeCandidates(TODAY, U);
+      expect(getPendingNudges([c], 3, 23 * 60)).toEqual([]);
+    });
+  });
+
+  describe("the reflection prompt", () => {
+    const seedRun = () => {
+      seedDays("tb", "2026-08-10", 7);
+      fakeRedis.seedListEntry(`${U}:history:tb`, { goalId: "tb", timestamp: 1, date: "2026-08-10", week: "seed" });
+    };
+
+    it("doesn't ask about an empty day of a week still running", async () => {
+      setGoals(tb());
+      seedRun();
+      seedDays("tb", "2026-08-17", 7);
+      day("2026-08-24"); // Tue 25th left empty
+      expect((await getGoalStatuses(U))[0].reflection).toMatchObject({ reason: "missed-day", dates: ["2026-08-25"] });
+
+      perWeek("2026-W35", "2026-08-24", "2026-08-30");
+      expect((await getGoalStatuses(U))[0].reflection).toBeNull();
+    });
+
+    it("does ask once the week has closed short of its number", async () => {
+      setGoals(tb());
+      seedRun();
+      day("2026-08-17");
+      day("2026-08-18");
+      seedDays("tb", "2026-08-24", 3);
+      perWeek("2026-W34", "2026-08-17", "2026-08-23");
+
+      expect((await getGoalStatuses(U))[0].reflection).toMatchObject({
+        reason: "missed-day",
+        dates: expect.arrayContaining(["2026-08-20"]),
+      });
+    });
+  });
+
+  describe("the plan API", () => {
+    const week = { startDate: "2026-08-31", endDate: "2026-09-06" };
+    const plan = (planned: Record<string, unknown>) => [{ week: "2026-W36", goals: { tb: planned } }];
+
+    it("stores the marker for a daily habit", async () => {
+      setGoals(tb());
+      const res = await post({ ...week, plan: plan({ targetCount: 4, perWeek: true }) });
+      expect(res.status).toBe(200);
+      expect((await res.json()).window.plan[0].goals.tb).toEqual({ targetCount: 4, perWeek: true });
+    });
+
+    it("refuses more days than a week has", async () => {
+      setGoals(tb());
+      const res = await post({ ...week, plan: plan({ targetCount: 8, perWeek: true }) });
+      expect(res.status).toBe(400);
+    });
+
+    it("drops the marker on a weekly habit, whose count is already per week", async () => {
+      setGoals(goal({ id: "tb" }));
+      const res = await post({ ...week, plan: plan({ targetCount: 2, perWeek: true }) });
+      expect((await res.json()).window.plan[0].goals.tb).toEqual({ targetCount: 2 });
+    });
+
+    it("keeps a plain count per day when the marker is absent", async () => {
+      setGoals(tb());
+      const res = await post({ ...week, plan: plan({ targetCount: 4 }) });
+      expect((await res.json()).window.plan[0].goals.tb).toEqual({ targetCount: 4 });
+    });
+  });
+});

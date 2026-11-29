@@ -57,7 +57,7 @@ function keptOnVacation(window: VacationWindow, goals: GoalStatus[]): GoalStatus
 }
 
 function isHandled(g: GoalStatus): boolean {
-  return g.isDone || (g.frequency === "weekly" && g.targetCount > 1 && g.todayCount >= 1);
+  return g.isDone || (g.periodFrequency === "weekly" && g.periodTarget > 1 && g.todayCount >= 1);
 }
 
 // A habit's run, in whichever unit its frequency is scored in - days for daily, weeks for
@@ -633,7 +633,7 @@ function GoalCard({
   const [gradInfoOpen, setGradInfoOpen] = useState(false);
   const doneCard = goal.isDone;
   const doneCircle = isHandled(goal);
-  const label = goal.frequency === "daily" ? "today" : "this week";
+  const label = goal.periodFrequency === "daily" ? "today" : "this week";
   // A paused vacation week stores 0. Fall back to the standing target so the card still
   // describes the habit; the badge below is what says this week isn't asking for the normal
   // number. `vacationOverride` is checked against the plan's own week, not against whether a
@@ -674,7 +674,7 @@ function GoalCard({
             </h2>
           </div>
           <p className="text-sm text-gray-500 mb-3">
-            {asked}x {goal.frequency} &middot; {formatPeriod(goal.frequency)}
+            {asked}x {goal.periodFrequency} &middot; {formatPeriod(goal.periodFrequency)}
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <StreakBadge streak={goal.streak} />
@@ -708,7 +708,7 @@ function GoalCard({
                   </button>
                 ) : (
                   <>
-                    {goal.frequency === "daily" && asked > 1 && (
+                    {goal.periodFrequency === "daily" && asked > 1 && (
                       <button
                         onClick={() => onCheckIn(goal.id)}
                         disabled={loading}

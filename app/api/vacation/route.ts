@@ -59,8 +59,17 @@ async function POSTHandler(req: Request) {
           { status: 400 }
         );
       }
+      // "N days this week" only means something for a daily habit, and a week has seven days.
+      const perWeek = planned.perWeek === true && goal.frequency === "daily" && planned.targetCount > 0;
+      if (perWeek && planned.targetCount > 7) {
+        return NextResponse.json(
+          { error: `${goal.name} can't be asked for more than 7 days in ${entry.week}` },
+          { status: 400 }
+        );
+      }
       goalsForWeek[goal.id] = {
         targetCount: planned.targetCount,
+        ...(perWeek ? { perWeek: true } : {}),
         ...(TIME_RE.test(planned.nudgeTime ?? "") ? { nudgeTime: planned.nudgeTime } : {}),
         ...(Array.isArray(planned.nudgeDays)
           ? { nudgeDays: planned.nudgeDays.filter((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) }

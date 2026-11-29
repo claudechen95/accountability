@@ -85,6 +85,10 @@ export async function setRemindHour(hour: number, userId?: string): Promise<void
  */
 export interface VacationGoalPlan {
   targetCount: number;
+  // For a daily habit only: `targetCount` is a count for the whole week ("4 days this week")
+  // rather than per day. The week is scored the way a weekly habit's is, and every other week of
+  // the habit is untouched. Ignored on a weekly habit, whose count is already per week.
+  perWeek?: boolean;
   nudgeTime?: string;      // "HH:MM" PST
   nudgeDays?: number[];    // 0=Sun…6=Sat, weekly habits
   nudgeEnabled?: boolean;  // false silences the habit for the week without excusing it
@@ -176,9 +180,10 @@ function isVacationDay(dateStr: string, windows: VacationWindow[], goalId: strin
  *      for (0 = not at all);
  *   2. the target history, i.e. what the habit's target was at the time (`targetAsOf`).
  *
- * The plan only ever moves the count, never the shape: a week is not the place to turn a daily
- * habit into a weekly one, and the streak walks read the frequency to know whether they're still
- * looking at the same habit.
+ * The plan moves the count, and shape only in one case: a daily habit planned as "N days this
+ * week" (`perWeek`) resolves as weekly for that week and no other. Anything else leaves the shape
+ * alone, because the streak walks read the frequency to know whether they're still looking at the
+ * same habit - a real daily-to-weekly change ends the run, a per-week plan must not.
  */
 function targetOn(
   goal: Goal,
@@ -188,7 +193,45 @@ function targetOn(
 ): TargetSpec {
   const base = targetAsOf(changes, dateStr, goal);
   const planned = vacationPlanFor(goal.id, dateStr, windows);
-  return planned ? { frequency: base.frequency, targetCount: planned.targetCount } : base;
+  if (!planned) return base;
+  // A week can say "N days this week" about a daily habit, which is the one place a plan changes
+  // the shape. The reshape lasts for that week and no longer; `perWeekPlanned` is how the day
+  // walk tells it apart from a daily habit that really became a weekly one.
+  if (perWeekPlanned(goal, changes, dateStr, windows)) {
+    return { frequency: "weekly", targetCount: planned.targetCount };
+  }
+  return { frequency: base.frequency, targetCount: planned.targetCount };
+}
+
+/** Whether a vacation plan holds this daily habit to a count for the whole week on this day. */
+function perWeekPlanned(
+  goal: Goal,
+  changes: TargetChange[],
+  dateStr: string,
+  windows: VacationWindow[]
+): boolean {
+  const planned = vacationPlanFor(goal.id, dateStr, windows);
+  return (
+    !!planned?.perWeek &&
+    planned.targetCount > 0 &&
+    targetAsOf(changes, dateStr, goal).frequency === "daily"
+  );
+}
+
+/**
+ * How a per-week plan stands for the week containing `dateStr`: how many days carry a check-in,
+ * whether the week is over, and whether it reached its number. One read of the week's keys, which
+ * the request cache usually already holds.
+ */
+async function perWeekStanding(
+  goal: Goal,
+  dateStr: string,
+  targetCount: number,
+  userId?: string
+): Promise<{ closed: boolean; met: boolean }> {
+  const weekDates = getWeekDatesForDate(dateStr);
+  const daysDone = await getWeeklyDaysCompleted(goal.id, weekDates, userId);
+  return { closed: weekDates[weekDates.length - 1] < getTodayDate(), met: daysDone >= targetCount };
 }
 
 // Read 26 times in one `GET /api/goals` before the cache existed - once per goal by each of
@@ -592,9 +635,13 @@ export async function getNudgeCandidates(date: string, userId?: string): Promise
       .filter((g) => !isGraduated(g) && !isVacationDay(date, windows, g.id))
       .map(async (goal) => {
         const planned = vacationPlanFor(goal.id, date, windows);
+        // "N days this week" on a daily habit: the ladder sees a weekly habit for that week, so
+        // it's pending until the week's number is met and a texted done is one check-in.
+        const perWeek = !!planned?.perWeek && planned.targetCount > 0 && goal.frequency === "daily";
         const effective: Goal = planned
           ? {
               ...goal,
+              ...(perWeek ? { frequency: "weekly" as const } : {}),
               targetCount: planned.targetCount,
               ...(planned.nudgeTime ? { nudgeTime: planned.nudgeTime } : {}),
               ...(planned.nudgeDays ? { nudgeDays: planned.nudgeDays } : {}),
@@ -602,7 +649,7 @@ export async function getNudgeCandidates(date: string, userId?: string): Promise
             }
           : goal;
         const [completedThisPeriod, todayCount] = await Promise.all([
-          getCompletedThisPeriod(goal, userId, date),
+          getCompletedThisPeriod(effective, userId, date),
           getCheckInsForPeriod(goal.id, date, userId),
         ]);
         return { ...effective, completedThisPeriod, todayCount };
@@ -799,6 +846,7 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
           ...goal,
           completedThisPeriod: goal.targetCount,
           periodTarget: goal.targetCount,
+          periodFrequency: goal.frequency,
           vacationOverride: false,
           isDone: true,
           streak: goal.graduatedRun ?? 0,
@@ -808,22 +856,31 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
         };
       }
 
-      const [completed, streak, todayCount, reflection, changes, windows] = await Promise.all([
-        span("completedThisPeriod", () => getCompletedThisPeriod(goal, userId)),
-        span("streak", () => getStreak(goal, userId)),
-        span("todayCount", () => getCheckInsForPeriod(goal.id, getTodayDate(), userId)),
-        span("reflectionPrompt", () => getReflectionPrompt(goal, userId)),
+      const todayStr = getTodayDate();
+      const [changes, windows] = await Promise.all([
         getTargetHistory(goal.id, userId),
         getVacationWindows(userId),
       ]);
       // A vacation week substitutes its own target. Zero is "paused", not "already done".
       // The stored target stays on the habit so the editor cannot persist the vacation number.
-      const todayStr = getTodayDate();
       const periodTarget = targetOn(goal, changes, todayStr, windows).targetCount;
+      // The shape of *this* period, which only differs from the habit's own for a daily habit
+      // planned as "N days this week". The habit itself keeps its frequency, so the editor still
+      // opens on the real one.
+      const periodFrequency = perWeekPlanned(goal, changes, todayStr, windows) ? "weekly" : goal.frequency;
+      const [completed, streak, todayCount, reflection] = await Promise.all([
+        span("completedThisPeriod", () =>
+          getCompletedThisPeriod({ ...goal, frequency: periodFrequency }, userId)
+        ),
+        span("streak", () => getStreak(goal, userId)),
+        span("todayCount", () => getCheckInsForPeriod(goal.id, getTodayDate(), userId)),
+        span("reflectionPrompt", () => getReflectionPrompt(goal, userId)),
+      ]);
       return {
         ...goal,
         completedThisPeriod: completed,
         periodTarget,
+        periodFrequency,
         vacationOverride: isVacationPlanned(goal.id, todayStr, windows),
         isDone: periodTarget > 0 && completed >= periodTarget,
         streak,
@@ -1153,6 +1210,7 @@ async function getDailyStreak(goal: Goal, userId?: string): Promise<number> {
     getTargetHistory(goal.id, userId),
   ]);
 
+  const perWeekStandings = new Map<string, { closed: boolean; met: boolean }>();
   let start = 0;
   outer: for (const width of STREAK_DAY_BLOCKS) {
     const block = Array.from({ length: width }, (_, j) => addDaysToDateStr(today, -(start + j)));
@@ -1164,6 +1222,22 @@ async function getDailyStreak(goal: Goal, userId?: string): Promise<number> {
       // Nothing was being asked for - a vacation day, or a week planned off. Neutral: there's no
       // bar to clear, so it can neither extend the run nor end it.
       if (target.targetCount === 0) continue;
+      // A daily habit planned as "N days this week". Judged a week at a time, because the
+      // reshape below would otherwise end the run at the first such day: a day with a check-in
+      // counts, an empty one is neutral while the week can still reach its number or did, and a
+      // week that closed short ends the run - the same reading the weekly walk gives its own
+      // current and closed weeks.
+      if (perWeekPlanned(goal, changes, dateKey, vacationWindows)) {
+        const weekKey = getWeekDatesForDate(dateKey)[0];
+        let standing = perWeekStandings.get(weekKey);
+        if (!standing) {
+          standing = await perWeekStanding(goal, dateKey, target.targetCount, userId);
+          perWeekStandings.set(weekKey, standing);
+        }
+        if (standing.closed && !standing.met) break outer;
+        if ((counts.get(dateKey) ?? 0) >= 1) streak++;
+        continue;
+      }
       // The habit was a weekly one back here, so there's no per-day bar to hold these days to.
       // The run under the current shape started at the reshape; anything earned before it is
       // what `streakOffset` carries forward, and only for the reshape we did that for by hand.
@@ -1341,14 +1415,29 @@ function reflectionWindowDates(): string[] {
  * before it existed.
  */
 async function getUnreflectedMissedDays(goal: Goal, userId?: string): Promise<string[]> {
-  const [vacationWindows, firstCheckIn] = await Promise.all([
+  const [vacationWindows, firstCheckIn, changes] = await Promise.all([
     getVacationWindows(userId),
     getFirstCheckInDate(goal.id, userId),
+    getTargetHistory(goal.id, userId),
   ]);
-  const days = reflectionWindowDates().filter(
+  let days = reflectionWindowDates().filter(
     (date) =>
       (!firstCheckIn || date >= firstCheckIn) && !isVacationDay(date, vacationWindows, goal.id)
   );
+  // A week planned as "N days this week" has empty days by design, so they aren't misses. Only a
+  // week that has closed short of its number is one to account for.
+  const exempt = new Set<string>();
+  for (const date of days) {
+    if (!perWeekPlanned(goal, changes, date, vacationWindows)) continue;
+    const standing = await perWeekStanding(
+      goal,
+      date,
+      targetOn(goal, changes, date, vacationWindows).targetCount,
+      userId
+    );
+    if (!(standing.closed && !standing.met)) exempt.add(date);
+  }
+  days = days.filter((date) => !exempt.has(date));
   if (days.length === 0) return [];
 
   const [counts, reflections] = await Promise.all([
