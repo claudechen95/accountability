@@ -261,6 +261,10 @@ const UP = "#22c55e";   // green-500, same green the grid uses for a completed d
 const DOWN = "#fbbf24"; // amber-400
 const VACATION = "#0ea5e9"; // sky-500, the family of the grid's vacation cells
 
+function shortDate(date: string): string {
+  return new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 function TargetTrendChart({
   changes,
   endDate,
@@ -352,9 +356,11 @@ function TargetTrendChart({
             <g key={v.start}>
               <line x1={x1} x2={x1} y1={y(base.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={1} strokeDasharray="1.5 2" />
               <line x1={x2} x2={x2} y1={y(base.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={1} strokeDasharray="1.5 2" />
-              <line x1={x1} x2={x2} y1={y(v.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={2.5} strokeLinecap="round">
-                <title>{`🌴 ${v.label} · ${v.start}${v.end !== v.start ? ` → ${v.end}` : ""}`}</title>
-              </line>
+              <line x1={x1} x2={x2} y1={y(v.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={2.5} strokeLinecap="round" />
+              {/* A tall invisible box over the span, since a 2.5px line is too thin to hover. */}
+              <rect x={x1} y={Math.min(y(base.perWeek), y(v.perWeek)) - 4} width={x2 - x1} height={Math.abs(y(base.perWeek) - y(v.perWeek)) + 8} fill="transparent">
+                <title>{`🌴 Vacation ${shortDate(v.start)}${v.end !== v.start ? ` – ${shortDate(v.end)}` : ""}\n${v.label} (normally ${base.label})`}</title>
+              </rect>
             </g>
           );
         })}
