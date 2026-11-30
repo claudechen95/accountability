@@ -565,7 +565,17 @@ function VacationHistorySection({
   goalsById: Map<string, Goal>;
 }) {
   const [open, setOpen] = useState(false);
-  const ordered = [...versions].sort((a, b) => b.savedAt - a.savedAt);
+  // Newest first, and only the latest save of any one time frame: the log keeps every save, but
+  // an older plan for the same dates was replaced and is no longer what was asked.
+  const seen = new Set<string>();
+  const ordered = [...versions]
+    .sort((a, b) => b.savedAt - a.savedAt)
+    .filter((v) => {
+      const key = `${v.startDate}:${v.endDate}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
   return (
     <section className="pt-2">
