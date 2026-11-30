@@ -278,6 +278,24 @@ describe("scoring a planned vacation week", () => {
     expect(status.periodTarget).toBe(0);
   });
 
+  it("shows a weekly check-in made outside the window as done, even in a week planned at 0", async () => {
+    setGoals(goal({ targetCount: 3 }));
+    fakeRedis.seed(`${U}:checkin:piano:2026-08-24`, 1); // Monday, before the trip
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-25",
+        endDate: "2026-08-26",
+        goalIds: ["piano"],
+        plan: [{ week: "2026-W35", goals: { piano: { targetCount: 0 } } }],
+      },
+    ]);
+
+    const [{ entries }] = await getGoalHistories(U);
+    const monday = entries.find((e) => e.period === "2026-08-24")!;
+    expect(monday.done).toBe(true);
+    expect(monday.vacation).toBe(false);
+  });
+
   // The UI's only sign that a week's number isn't the habit's normal one. Must stay true for a
   // reduced-but-nonzero week, not just a paused one, and for the tail of a trip's last week once
   // its own endDate has passed - both cases that otherwise look identical to a real target.

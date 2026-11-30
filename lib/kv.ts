@@ -1130,16 +1130,15 @@ async function buildHistory(
   return labels.map((period) => {
     const count = counts.get(period) ?? 0;
     const target = targetOn(goal, changes, period, vacationWindows);
-    // A target of 0 is a day nothing was asked for; it reads as vacation, not as done.
+    const vacation = isVacationDay(period, vacationWindows, goal.id);
+    // A target of 0 on a vacation day is a day nothing was asked for; it reads as vacation, not
+    // as done. A weekly habit's week can be planned at 0 while the days outside the window are
+    // ordinary, and a check-in made on one of those is still a check-in.
     const done =
-      target.targetCount > 0 &&
-      (target.frequency === "daily" ? count >= target.targetCount : count >= 1);
-    return {
-      period,
-      count,
-      done,
-      vacation: isVacationDay(period, vacationWindows, goal.id),
-    };
+      target.frequency === "daily"
+        ? target.targetCount > 0 && count >= target.targetCount
+        : count >= 1 && (target.targetCount > 0 || !vacation);
+    return { period, count, done, vacation };
   });
 }
 
