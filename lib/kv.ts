@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 import type { Goal, GoalStatus, NudgeCandidate, CheckInRecord, WeeklyNote, MoodEntry, ReflectionPrompt, TargetChange } from "./types";
-import { sameTarget, targetAsOf, type TargetSpec } from "./target-history";
+import { sameTarget, targetAsOf, type TargetSpec, type VacationTargetSpan } from "./target-history";
 import { CARRYOVER_WINDOW_MIN, toMinutes } from "./nudges";
 import { addDaysToDateStr, dayOfWeek, weekKeyForDate, weeksInRange } from "./dates";
 
@@ -1130,6 +1130,37 @@ export interface GoalHistory {
   streak: number;
   reflections: Record<string, string>;
   targetHistory: TargetChange[];
+  /** What each vacation stretch asked of this habit, for the target chart's second line. */
+  vacationTargets: VacationTargetSpan[];
+}
+
+/**
+ * Runs of days a vacation plan held this habit to a target other than its normal one, merged
+ * while consecutive days ask for the same thing. `targetCount: 0` is a week planned off. A week
+ * kept at the habit's standing target is left out: it would draw on top of the normal line and
+ * say nothing the normal line doesn't.
+ */
+export function vacationTargetSpans(
+  goal: Goal,
+  changes: TargetChange[],
+  windows: VacationWindow[]
+): VacationTargetSpan[] {
+  const spans: VacationTargetSpan[] = [];
+  for (const w of windows) {
+    // Plans are decided whole weeks at a time, so walk Monday to Sunday: the tail of a trip's
+    // last week is governed by its plan even past the window's own endDate.
+    const from = addDaysToDateStr(w.startDate, -((dayOfWeek(w.startDate) + 6) % 7));
+    const to = addDaysToDateStr(w.endDate, (7 - dayOfWeek(w.endDate)) % 7);
+    for (let day = from; day <= to; day = addDaysToDateStr(day, 1)) {
+      if (!vacationPlanFor(goal.id, day, windows)) continue;
+      const spec = targetOn(goal, changes, day, windows);
+      if (sameTarget(spec, targetAsOf(changes, day, goal))) continue;
+      const last = spans[spans.length - 1];
+      if (last && sameTarget(last, spec) && addDaysToDateStr(last.end, 1) === day) last.end = day;
+      else spans.push({ start: day, end: day, ...spec });
+    }
+  }
+  return spans;
 }
 
 /** How many days the history grid shows. */
@@ -1156,6 +1187,8 @@ export async function getGoalHistories(userId?: string): Promise<GoalHistory[]> 
     ...goals.map((g) => readCheckins(g.id, goalHistoryLabels(g, HISTORY_PERIODS), userId)),
   ]);
 
+  const windows = await getVacationWindows(userId);
+
   return Promise.all(
     goals.map(async (goal) => {
       // A graduated habit stopped being tracked, so recomputing its streak would just show it
@@ -1170,7 +1203,14 @@ export async function getGoalHistories(userId?: string): Promise<GoalHistory[]> 
       // `getReflectionsByWrittenDay`.
       const reflections = await getReflectionsByWrittenDay(goal.id, entries.map((e) => e.period), userId);
 
-      return { goal, entries, streak, reflections, targetHistory };
+      return {
+        goal,
+        entries,
+        streak,
+        reflections,
+        targetHistory,
+        vacationTargets: vacationTargetSpans(goal, targetHistory, windows),
+      };
     })
   );
 }

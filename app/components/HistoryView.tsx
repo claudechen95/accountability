@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import type { Goal, TargetChange } from "@/lib/types";
+import type { VacationTargetSpan } from "@/lib/target-history";
 import type { VacationPlanVersion } from "@/lib/kv";
 import { buildTargetTrend, daysBetween, monthTicks, targetLevels } from "@/lib/target-history";
 import { mondayOfWeekKey, addDaysToDateStr } from "@/lib/dates";
@@ -26,6 +27,7 @@ interface GoalHistory {
   streak: number;
   reflections: Record<string, string>;
   targetHistory: TargetChange[];
+  vacationTargets?: VacationTargetSpan[];
 }
 
 /**
@@ -257,9 +259,20 @@ function DailyGrid({
 const CHART = { width: 300, height: 84, padLeft: 46, padRight: 6, padTop: 10, padBottom: 18 };
 const UP = "#22c55e";   // green-500, same green the grid uses for a completed day
 const DOWN = "#fbbf24"; // amber-400
+const VACATION = "#0ea5e9"; // sky-500, the family of the grid's vacation cells
 
-function TargetTrendChart({ changes, endDate }: { changes: TargetChange[]; endDate: string }) {
-  const trend = buildTargetTrend(changes, endDate);
+function TargetTrendChart({
+  changes,
+  endDate,
+  vacation,
+  current,
+}: {
+  changes: TargetChange[];
+  endDate: string;
+  vacation: VacationTargetSpan[];
+  current: Pick<Goal, "frequency" | "targetCount">;
+}) {
+  const trend = buildTargetTrend(changes, endDate, vacation, current);
   if (!trend) return null; // target never moved — a flat line is just noise
 
   const plotWidth = CHART.width - CHART.padLeft - CHART.padRight;
@@ -293,10 +306,9 @@ function TargetTrendChart({ changes, endDate }: { changes: TargetChange[]; endDa
     (tick, i, all) => i === 0 || x(tick.date) - x(all[i - 1].date) > 24
   );
   const latest = trend.steps[trend.steps.length - 1];
-  const latestLabel = new Date(latest.date + "T12:00:00").toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
+  const latestLabel = latest
+    ? new Date(latest.date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : null;
 
   return (
     <div className="mt-5 pt-4 border-t border-gray-100">
@@ -329,6 +341,24 @@ function TargetTrendChart({ changes, endDate }: { changes: TargetChange[]; endDa
         )}
         <path d={path(solid)} fill="none" stroke="#111827" strokeWidth={1.5} strokeLinejoin="round" />
 
+        {/* What a vacation week asked instead. Sits on the same axis as the normal line, with a
+            dotted drop from it at each end so it reads as a detour from that line, not a second
+            habit. A week planned off drops to the bottom level. */}
+        {trend.vacation.map((v) => {
+          const base = trend.segments.find((seg) => v.start >= seg.start && v.start <= seg.end) ?? trend.segments[0];
+          const x1 = x(v.start);
+          const x2 = Math.max(x(v.end), x1 + 2);
+          return (
+            <g key={v.start}>
+              <line x1={x1} x2={x1} y1={y(base.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={1} strokeDasharray="1.5 2" />
+              <line x1={x2} x2={x2} y1={y(base.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={1} strokeDasharray="1.5 2" />
+              <line x1={x1} x2={x2} y1={y(v.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={2.5} strokeLinecap="round">
+                <title>{`🌴 ${v.label} · ${v.start}${v.end !== v.start ? ` → ${v.end}` : ""}`}</title>
+              </line>
+            </g>
+          );
+        })}
+
         {trend.steps.map((step) => (
           <circle
             key={step.date}
@@ -350,11 +380,21 @@ function TargetTrendChart({ changes, endDate }: { changes: TargetChange[]; endDa
           </text>
         ))}
       </svg>
-      <p className="text-[11px] text-gray-400 mt-1">
-        <span className={latest.direction === "up" ? "text-green-600" : "text-amber-500"}>
-          {latest.direction === "up" ? "↑" : "↓"}
-        </span>{" "}
-        {latest.from.label} → {latest.to.label} on {latestLabel}
+      <p className="text-[11px] text-gray-400 mt-1 flex flex-wrap gap-x-3">
+        {latest && (
+          <span>
+            <span className={latest.direction === "up" ? "text-green-600" : "text-amber-500"}>
+              {latest.direction === "up" ? "↑" : "↓"}
+            </span>{" "}
+            {latest.from.label} → {latest.to.label} on {latestLabel}
+          </span>
+        )}
+        {trend.vacation.length > 0 && (
+          <span>
+            <span className="inline-block w-3 h-[3px] rounded-full align-middle mr-1" style={{ background: VACATION }} />
+            vacation target
+          </span>
+        )}
       </p>
     </div>
   );
@@ -376,7 +416,7 @@ function GoalHistoryCard({
   goalHistory: GoalHistory;
   onBackfill: (goalId: string, period: string) => void;
 }) {
-  const { goal, entries, streak, reflections, targetHistory } = goalHistory;
+  const { goal, entries, streak, reflections, targetHistory, vacationTargets } = goalHistory;
   const today = getTodayPST();
   const doneCount = entries.filter((e) => e.done).length;
   const graduatedOn = goal.graduatedAt
@@ -435,7 +475,12 @@ function GoalHistoryCard({
         onBackfill={goal.graduatedAt ? undefined : (period) => onBackfill(goal.id, period)}
       />
 
-      <TargetTrendChart changes={targetHistory ?? []} endDate={goal.graduatedAt ?? today} />
+      <TargetTrendChart
+        changes={targetHistory ?? []}
+        endDate={goal.graduatedAt ?? today}
+        vacation={vacationTargets ?? []}
+        current={goal}
+      />
     </div>
   );
 }

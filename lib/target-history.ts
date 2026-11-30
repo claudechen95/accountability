@@ -75,6 +75,22 @@ export function sameTarget(
   return a.frequency === b.frequency && a.targetCount === b.targetCount;
 }
 
+/** A run of days a vacation plan asked something other than the habit's normal target. */
+export interface VacationTargetSpan extends TargetSpec {
+  start: string; // YYYY-MM-DD, inclusive
+  end: string;   // YYYY-MM-DD, inclusive
+}
+
+/** A vacation span as the chart draws it, on the same per-week axis as the segments. */
+export interface VacationSegment {
+  start: string;
+  end: string;
+  perWeek: number;
+  /** A week planned off: the line drops to zero rather than to a count. */
+  paused: boolean;
+  label: string;
+}
+
 export interface TargetSegment {
   start: string;      // YYYY-MM-DD this target took effect (clamped to the chart's domain)
   end: string;        // YYYY-MM-DD it stopped applying, or today for the current target
@@ -96,6 +112,8 @@ export interface TargetTrend {
   steps: TargetStep[];
   domainStart: string;
   domainEnd: string;
+  /** What vacation weeks asked instead, clipped to the domain; empty when there were none. */
+  vacation: VacationSegment[];
   /** The first segment has no known start date, so the chart draws it running off the left edge. */
   openStart: boolean;
   minPerWeek: number;
@@ -117,7 +135,12 @@ const LEAD_IN_DAYS = 14;
  * `endDate` is where the line stops - today for a tracked habit, its graduation date for a
  * graduated one, so the chart covers the same span as the grid above it.
  */
-export function buildTargetTrend(changes: TargetChange[], endDate: string): TargetTrend | null {
+export function buildTargetTrend(
+  changes: TargetChange[],
+  endDate: string,
+  vacation: VacationTargetSpan[] = [],
+  current?: TargetSpec
+): TargetTrend | null {
   const ordered = [...changes].sort((a, b) => (a.date === b.date ? a.at - b.at : a.date < b.date ? -1 : 1));
 
   const perDate: TargetChange[] = [];
@@ -136,11 +159,22 @@ export function buildTargetTrend(changes: TargetChange[], endDate: string): Targ
     distinct.push(change);
   }
 
-  if (distinct.length < 2) return null; // never changed - nothing to trend
+  // Only vacation days that have happened, or are happening: the line stops at `endDate`.
+  const visibleVacation = vacation.filter((v) => v.start <= endDate).sort((a, b) => (a.start < b.start ? -1 : 1));
 
-  const first = distinct[0];
+  // A target that never moved is a flat line, which is just noise - unless a vacation week asked
+  // for something else, when the flat line is the baseline that makes the vacation line readable.
+  if (distinct.length < 2 && visibleVacation.length === 0) return null;
+  if (distinct.length === 0 && !current) return null;
+
+  const first = distinct[0] ?? { ...current!, date: visibleVacation[0].start, at: 0, origin: "backfilled" as const };
+  if (distinct.length === 0) distinct.push(first);
+
   const openStart = first.origin !== "created";
-  const domainStart = openStart ? shiftDate(distinct[1].date, -LEAD_IN_DAYS) : first.date;
+  const anchor = distinct[1]?.date ?? visibleVacation[0]?.start;
+  let domainStart = openStart ? shiftDate(anchor, -LEAD_IN_DAYS) : first.date;
+  // A vacation can predate the first change on record; the chart still has to reach it.
+  if (visibleVacation[0] && visibleVacation[0].start < domainStart) domainStart = visibleVacation[0].start;
   // Never behind the last change: an endDate earlier than it would draw that segment backwards.
   const lastChange = distinct[distinct.length - 1].date;
   const domainEnd = endDate > lastChange ? endDate : lastChange;
@@ -166,10 +200,19 @@ export function buildTargetTrend(changes: TargetChange[], endDate: string): Targ
     direction: segment.perWeek >= segments[i].perWeek ? "up" : "down",
   }));
 
-  const levels = segments.map((s) => s.perWeek);
+  const vacationSegments: VacationSegment[] = visibleVacation.filter((v) => v.end >= domainStart).map((v) => ({
+    start: v.start < domainStart ? domainStart : v.start,
+    end: v.end > domainEnd ? domainEnd : v.end,
+    perWeek: weeklyEquivalent(v),
+    paused: v.targetCount === 0,
+    label: v.targetCount === 0 ? "off" : formatTarget(v),
+  }));
+
+  const levels = [...segments.map((s) => s.perWeek), ...vacationSegments.map((v) => v.perWeek)];
   return {
     segments,
     steps,
+    vacation: vacationSegments,
     domainStart,
     domainEnd,
     openStart,
@@ -186,6 +229,8 @@ export function buildTargetTrend(changes: TargetChange[], endDate: string): Targ
 export function targetLevels(trend: TargetTrend): { perWeek: number; label: string }[] {
   const byLevel = new Map<number, string>();
   for (const segment of trend.segments) byLevel.set(segment.perWeek, segment.label);
+  // A level only a vacation week reaches is labelled by the vacation's wording ("off" at zero).
+  for (const v of trend.vacation) if (!byLevel.has(v.perWeek)) byLevel.set(v.perWeek, v.label);
   return Array.from(byLevel, ([perWeek, label]) => ({ perWeek, label }))
     .sort((a, b) => a.perWeek - b.perWeek);
 }

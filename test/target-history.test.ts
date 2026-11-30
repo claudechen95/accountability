@@ -393,3 +393,34 @@ describe("buildTargetTrend", () => {
     ]);
   });
 });
+
+describe("buildTargetTrend with vacation targets", () => {
+  const current = { frequency: "weekly" as const, targetCount: 3 };
+  const span = (start: string, end: string, targetCount: number) => ({ start, end, frequency: "weekly" as const, targetCount });
+
+  it("draws a flat-target habit when a vacation week asked for something else", () => {
+    const trend = buildTargetTrend([], TODAY, [span("2026-08-17", "2026-08-23", 1)], current)!;
+    expect(trend.segments).toHaveLength(1);
+    expect(trend.vacation).toEqual([
+      { start: "2026-08-17", end: "2026-08-23", perWeek: 1, paused: false, label: "1x/week" },
+    ]);
+    expect(trend.minPerWeek).toBe(1);
+  });
+
+  it("labels a week planned off, and keeps it on the axis at zero", () => {
+    const trend = buildTargetTrend([], TODAY, [span("2026-08-17", "2026-08-23", 0)], current)!;
+    expect(trend.vacation[0]).toMatchObject({ perWeek: 0, paused: true, label: "off" });
+    expect(targetLevels(trend)).toEqual([
+      { perWeek: 0, label: "off" },
+      { perWeek: 3, label: "3x/week" },
+    ]);
+  });
+
+  it("still returns null for a flat habit with no vacation", () => {
+    expect(buildTargetTrend([], TODAY, [], current)).toBeNull();
+  });
+
+  it("ignores a vacation that starts after the chart ends", () => {
+    expect(buildTargetTrend([], TODAY, [span("2026-09-07", "2026-09-13", 0)], current)).toBeNull();
+  });
+});

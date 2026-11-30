@@ -553,3 +553,40 @@ describe("a daily habit planned as days this week", () => {
     });
   });
 });
+
+describe("vacation targets in the history payload", () => {
+  it("reports what a planned week asked, and omits a week kept at the standing target", async () => {
+    setGoals(goal({ id: "gym", frequency: "weekly", targetCount: 3 }), goal({ id: "piano", targetCount: 3 }));
+    seedVacation({
+      startDate: "2026-08-24",
+      endDate: "2026-09-06",
+      goalIds: ["gym"],
+      plan: [
+        { week: "2026-W35", goals: { gym: { targetCount: 1 }, piano: { targetCount: 3 } } },
+        { week: "2026-W36", goals: { gym: { targetCount: 0 }, piano: { targetCount: 3 } } },
+      ],
+    });
+    const histories = await getGoalHistories(U);
+    const gym = histories.find((h) => h.goal.id === "gym")!;
+    const piano = histories.find((h) => h.goal.id === "piano")!;
+    expect(gym.vacationTargets).toEqual([
+      { start: "2026-08-24", end: "2026-08-30", frequency: "weekly", targetCount: 1 },
+      { start: "2026-08-31", end: "2026-09-06", frequency: "weekly", targetCount: 0 },
+    ]);
+    expect(piano.vacationTargets).toEqual([]);
+  });
+
+  it("shows a daily habit planned as N days this week as a weekly target", async () => {
+    setGoals(goal({ id: "salad", frequency: "daily", targetCount: 1 }));
+    seedVacation({
+      startDate: "2026-08-24",
+      endDate: "2026-08-30",
+      goalIds: [],
+      plan: [{ week: "2026-W35", goals: { salad: { targetCount: 4, perWeek: true } } }],
+    });
+    const [h] = await getGoalHistories(U);
+    expect(h.vacationTargets).toEqual([
+      { start: "2026-08-24", end: "2026-08-30", frequency: "weekly", targetCount: 4 },
+    ]);
+  });
+});
