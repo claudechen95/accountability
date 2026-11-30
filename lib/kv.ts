@@ -136,32 +136,44 @@ export async function getVacationHistory(userId?: string): Promise<VacationPlanV
 // the vacation grid colour, the target resolver and the nudge overrides - each be one lookup.
 const PAUSED_FOR_WEEK: VacationGoalPlan = { targetCount: 0 };
 
-/** What a vacation says about this habit on this day, or null if no vacation covers it. */
+/**
+ * What a vacation says about this habit on this day, or null if no vacation covers it.
+ *
+ * A window covers the dates it names, no more. A plan is still decided a whole ISO week at a
+ * time, because a weekly habit's target is one number for the week, so for a weekly habit (or a
+ * daily one planned as "N days this week") the plan governs every day of its week, including the
+ * days outside the window. A daily habit is held to the plan only on the days inside the window;
+ * the rest of that week runs at its normal target.
+ */
 function vacationPlanFor(
   goalId: string,
   dateStr: string,
-  windows: VacationWindow[]
+  windows: VacationWindow[],
+  frequency: "daily" | "weekly" = "daily"
 ): VacationGoalPlan | null {
   const week = weekKeyForDate(dateStr);
   for (const w of windows) {
-    // A plan is decided a whole week at a time, so once a week has an entry it governs every
-    // day of that week - including the tail of a trip's last week, which runs past the window's
-    // own `endDate` whenever the trip doesn't end on a Sunday. Checked before the date range for
-    // exactly that reason: gating on `endDate` first would silently hand those days back to the
-    // habit's normal target, which is not what was planned for that week.
+    const inRange = dateStr >= w.startDate && dateStr <= w.endDate;
     const entry = w.plan?.find((p) => p.week === week)?.goals[goalId];
-    if (entry) return entry;
-    if (dateStr < w.startDate || dateStr > w.endDate) continue;
+    if (entry && (inRange || frequency === "weekly" || (entry.perWeek && entry.targetCount > 0))) {
+      return entry;
+    }
+    if (!inRange) continue;
     // A habit created after the plan was written has no entry in it, so it falls back to the
     // window's own list rather than being silently treated as planned-and-kept.
-    if (w.goalIds.includes(goalId)) return PAUSED_FOR_WEEK;
+    if (!entry && w.goalIds.includes(goalId)) return PAUSED_FOR_WEEK;
   }
   return null;
 }
 
 /** Whether a vacation plan - of any kind, paused or kept - governs this habit on this day. */
-function isVacationPlanned(goalId: string, dateStr: string, windows: VacationWindow[]): boolean {
-  return vacationPlanFor(goalId, dateStr, windows) !== null;
+function isVacationPlanned(
+  goalId: string,
+  dateStr: string,
+  windows: VacationWindow[],
+  frequency: "daily" | "weekly" = "daily"
+): boolean {
+  return vacationPlanFor(goalId, dateStr, windows, frequency) !== null;
 }
 
 /**
@@ -170,7 +182,15 @@ function isVacationPlanned(goalId: string, dateStr: string, windows: VacationWin
  * *not* excused: they planned to do it, so it's scored.
  */
 function isVacationDay(dateStr: string, windows: VacationWindow[], goalId: string): boolean {
-  return vacationPlanFor(goalId, dateStr, windows)?.targetCount === 0;
+  // Only the dates a window names are excused, whatever the habit's frequency: a weekly habit
+  // planned off for a week is scored as that week's target, but the grid shades the trip itself.
+  for (const w of windows) {
+    if (dateStr < w.startDate || dateStr > w.endDate) continue;
+    const entry = w.plan?.find((p) => p.week === weekKeyForDate(dateStr))?.goals[goalId];
+    if (entry) return entry.targetCount === 0;
+    if (w.goalIds.includes(goalId)) return true;
+  }
+  return false;
 }
 
 /**
@@ -192,7 +212,7 @@ function targetOn(
   windows: VacationWindow[]
 ): TargetSpec {
   const base = targetAsOf(changes, dateStr, goal);
-  const planned = vacationPlanFor(goal.id, dateStr, windows);
+  const planned = vacationPlanFor(goal.id, dateStr, windows, base.frequency);
   if (!planned) return base;
   // A week can say "N days this week" about a daily habit, which is the one place a plan changes
   // the shape. The reshape lasts for that week and no longer; `perWeekPlanned` is how the day
@@ -634,7 +654,7 @@ export async function getNudgeCandidates(date: string, userId?: string): Promise
     goals
       .filter((g) => !isGraduated(g) && !isVacationDay(date, windows, g.id))
       .map(async (goal) => {
-        const planned = vacationPlanFor(goal.id, date, windows);
+        const planned = vacationPlanFor(goal.id, date, windows, goal.frequency);
         // "N days this week" on a daily habit: the ladder sees a weekly habit for that week, so
         // it's pending until the week's number is met and a texted done is one check-in.
         const perWeek = !!planned?.perWeek && planned.targetCount > 0 && goal.frequency === "daily";
@@ -881,7 +901,7 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
         completedThisPeriod: completed,
         periodTarget,
         periodFrequency,
-        vacationOverride: isVacationPlanned(goal.id, todayStr, windows),
+        vacationOverride: isVacationPlanned(goal.id, todayStr, windows, goal.frequency),
         isDone: periodTarget > 0 && completed >= periodTarget,
         streak,
         todayCount,
@@ -1152,7 +1172,7 @@ export function vacationTargetSpans(
     const from = addDaysToDateStr(w.startDate, -((dayOfWeek(w.startDate) + 6) % 7));
     const to = addDaysToDateStr(w.endDate, (7 - dayOfWeek(w.endDate)) % 7);
     for (let day = from; day <= to; day = addDaysToDateStr(day, 1)) {
-      if (!vacationPlanFor(goal.id, day, windows)) continue;
+      if (!vacationPlanFor(goal.id, day, windows, goal.frequency)) continue;
       const spec = targetOn(goal, changes, day, windows);
       if (sameTarget(spec, targetAsOf(changes, day, goal))) continue;
       const last = spans[spans.length - 1];

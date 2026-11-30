@@ -232,10 +232,9 @@ describe("scoring a planned vacation week", () => {
     expect(day.done).toBe(false);
   });
 
-  // A plan is decided a whole week at a time, so a trip ending mid-week (anything but a Sunday)
-  // must not hand the rest of that same week back to the normal target - the user never
-  // decided "paused Monday–Wednesday, normal Thursday on", they decided for the week.
-  it("keeps a planned week's target past the trip's own endDate, for the rest of that week", async () => {
+  // A window covers the dates it names. A daily habit is only held to the plan on those days;
+  // the rest of the same week runs at its normal target and shows as an ordinary day.
+  it("limits a daily habit's plan to the window's own dates", async () => {
     const protein = goal({ id: "protein", name: "Protein", frequency: "daily", targetCount: 1 });
     setGoals(protein);
     fakeRedis.seed(`${U}:settings:vacation`, [
@@ -248,12 +247,35 @@ describe("scoring a planned vacation week", () => {
     ]);
 
     const [{ entries }] = await getGoalHistories(U);
-    const afterTripEnded = entries.find((e) => e.period === TODAY)!; // Wed 26th
-    expect(afterTripEnded.vacation).toBe(true);
+    expect(entries.find((e) => e.period === "2026-08-25")!.vacation).toBe(true);
+    expect(entries.find((e) => e.period === TODAY)!.vacation).toBe(false);
 
     const [status] = await getGoalStatuses(U);
-    expect(status.periodTarget).toBe(0); // not back to the normal daily target of 1
-    expect(status.vacationOverride).toBe(true);
+    expect(status.periodTarget).toBe(1);
+    expect(status.vacationOverride).toBe(false);
+  });
+
+  // A weekly habit's target is one number for the week, so the plan defines that whole week's
+  // target. Only the trip's own dates are shaded.
+  it("scores a weekly habit's whole week at the plan but shades only the window's dates", async () => {
+    setGoals(goal({ targetCount: 3 }));
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-25", // Tue to Wed of the week of Mon 24 Aug; the rest of the week is ordinary
+        endDate: "2026-08-26",
+        goalIds: ["piano"],
+        plan: [{ week: "2026-W35", goals: { piano: { targetCount: 0 } } }],
+      },
+    ]);
+
+    const [{ entries }] = await getGoalHistories(U);
+    const shaded = (d: string) => entries.find((e) => e.period === d)!.vacation;
+    expect(shaded("2026-08-24")).toBe(false);
+    expect(shaded("2026-08-25")).toBe(true);
+    expect(shaded("2026-08-26")).toBe(true);
+
+    const [status] = await getGoalStatuses(U);
+    expect(status.periodTarget).toBe(0);
   });
 
   // The UI's only sign that a week's number isn't the habit's normal one. Must stay true for a
