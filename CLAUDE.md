@@ -209,7 +209,7 @@ interface Goal {
 
 ### Reflections in the history grid
 
-A cell's **fill** is the outcome (green done, gray missed, sky vacation); an **amber inset ring** means a reflection was *written* that day, named in the tooltip.
+A cell's **fill** is the outcome (green done, gray missed, sky vacation, and a green/sky diagonal split for a check-in made on a vacation day - vacation and done are independent flags); an **amber inset ring** means a reflection was *written* that day, named in the tooltip.
 
 **`getReflectionsByWrittenDay` keys the history payload by `savedAt`, not by the storage key.** A reflection is stored against the day it's *about* so the prompt can't re-ask, but that's not where a person looks for it — they wrote it Sunday morning about Saturday's miss. The ring sits on the day they wrote it, and that day's fill is its own check-in. One sitting rings **one** day (a daily reflection filed across a run of misses shares a single `savedAt`). Where two share a written day, the later `savedAt` wins. The re-keying reads `REFLECTION_LOOKBACK_DAYS` further back than the 91-day window — one wider `mget`, not another round trip — or a reflection written on the window's first day about an earlier miss is missed.
 

@@ -278,6 +278,24 @@ describe("scoring a planned vacation week", () => {
     expect(status.periodTarget).toBe(0);
   });
 
+  it("marks a check-in made on a vacation day as both vacation and done", async () => {
+    setGoals(goal({ targetCount: 3 }));
+    fakeRedis.seed(`${U}:checkin:piano:2026-08-25`, 1); // inside the window
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-25",
+        endDate: "2026-08-26",
+        goalIds: ["piano"],
+        plan: [{ week: "2026-W35", goals: { piano: { targetCount: 0 } } }],
+      },
+    ]);
+    const [{ entries }] = await getGoalHistories(U);
+    const day = entries.find((e) => e.period === "2026-08-25")!;
+    expect(day.vacation).toBe(true);
+    expect(day.done).toBe(true);
+    expect(entries.find((e) => e.period === "2026-08-26")!.done).toBe(false);
+  });
+
   it("shows a weekly check-in made outside the window as done, even in a week planned at 0", async () => {
     setGoals(goal({ targetCount: 3 }));
     fakeRedis.seed(`${U}:checkin:piano:2026-08-24`, 1); // Monday, before the trip

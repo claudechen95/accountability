@@ -195,8 +195,12 @@ function DailyGrid({
                 // before the check-in it was gating. So this can't be gated on `isMissed`, which
                 // used to hide every reflection there is.
                 const reflection = reflections[entry.period];
+                // A day can be both: a check-in made on a vacation day is drawn as a green/sky
+                // split rather than picking one, so neither fact is lost.
                 const color = isFuture
                   ? "bg-gray-100"
+                  : entry.done && entry.vacation
+                  ? VACATION_DONE
                   : entry.done
                   ? "bg-green-500"
                   : entry.vacation
@@ -211,8 +215,12 @@ function DailyGrid({
                 });
                 const status = isFuture
                   ? ""
+                  : entry.done && entry.vacation
+                  ? ` · ✓ · 🌴 vacation`
                   : frequency === "weekly"
-                  ? ""
+                  ? entry.vacation
+                    ? ` · 🌴 vacation`
+                    : ""
                   : entry.done
                   ? ` · ✓`
                   : entry.vacation
@@ -247,6 +255,8 @@ function DailyGrid({
         <span>vacation</span>
         <div className="w-3 h-3 rounded-sm bg-green-500" />
         <span>done</span>
+        <div className={`w-3 h-3 rounded-sm ${VACATION_DONE}`} />
+        <span>done on vacation</span>
       </div>
     </div>
   );
@@ -256,6 +266,8 @@ function DailyGrid({
 // A step line of what the habit has asked of the user, so a ramp-up (or a scaling back) is
 // visible next to the grid of whether they actually did it. Purely a record: the grid above it
 // still scores every past day against the habit's current target.
+// Green and sky split on the diagonal: done *and* on vacation.
+const VACATION_DONE = "bg-[linear-gradient(135deg,#22c55e_50%,#bae6fd_50%)]";
 const CHART = { width: 300, height: 84, padLeft: 46, padRight: 6, padTop: 10, padBottom: 18 };
 const UP = "#22c55e";   // green-500, same green the grid uses for a completed day
 const DOWN = "#fbbf24"; // amber-400

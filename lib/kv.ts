@@ -1131,13 +1131,16 @@ async function buildHistory(
     const count = counts.get(period) ?? 0;
     const target = targetOn(goal, changes, period, vacationWindows);
     const vacation = isVacationDay(period, vacationWindows, goal.id);
-    // A target of 0 on a vacation day is a day nothing was asked for; it reads as vacation, not
-    // as done. A weekly habit's week can be planned at 0 while the days outside the window are
-    // ordinary, and a check-in made on one of those is still a check-in.
+    // A target of 0 on a vacation day is a day nothing was asked for, so it can't be *scored*
+    // done - but a check-in made anyway is still a check-in, and the grid draws it as both
+    // (vacation and done are independent flags). A weekly habit's week can also be planned at 0
+    // while the days outside the window are ordinary.
     const done =
-      target.frequency === "daily"
+      (vacation && count >= 1) ||
+      (target.frequency === "daily"
         ? target.targetCount > 0 && count >= target.targetCount
-        : count >= 1 && (target.targetCount > 0 || !vacation);
+        : count >= 1 && target.targetCount > 0) ||
+      (target.frequency === "weekly" && count >= 1 && !vacation);
     return { period, count, done, vacation };
   });
 }
