@@ -177,6 +177,22 @@ function isVacationPlanned(
 }
 
 /**
+ * Whether a vacation window covers this habit on this day, whatever target the plan gave it. This
+ * is what the grid shades. It is deliberately broader than `isVacationDay`: a habit kept running
+ * at a reduced target during a trip is still on a trip, so its days are drawn as vacation even
+ * though they are scored rather than excused.
+ */
+function inVacationWindow(dateStr: string, windows: VacationWindow[], goalId: string): boolean {
+  const week = weekKeyForDate(dateStr);
+  return windows.some(
+    (w) =>
+      dateStr >= w.startDate &&
+      dateStr <= w.endDate &&
+      (!!w.plan?.find((p) => p.week === week)?.goals[goalId] || w.goalIds.includes(goalId))
+  );
+}
+
+/**
  * Whether this day is excused for this habit - neutral in the grid, and neither counted nor
  * broken by any streak walk. A vacation week the user chose to keep the habit running in is
  * *not* excused: they planned to do it, so it's scored.
@@ -1137,17 +1153,18 @@ async function buildHistory(
   return labels.map((period) => {
     const count = counts.get(period) ?? 0;
     const target = targetOn(goal, changes, period, vacationWindows);
-    const vacation = isVacationDay(period, vacationWindows, goal.id);
-    // A target of 0 on a vacation day is a day nothing was asked for, so it can't be *scored*
-    // done - but a check-in made anyway is still a check-in, and the grid draws it as both
-    // (vacation and done are independent flags). A weekly habit's week can also be planned at 0
-    // while the days outside the window are ordinary.
-    const done =
-      (vacation && count >= 1) ||
-      (target.frequency === "daily"
-        ? target.targetCount > 0 && count >= target.targetCount
-        : count >= 1 && target.targetCount > 0) ||
-      (target.frequency === "weekly" && count >= 1 && !vacation);
+    // `excused` is the scoring question (a day the plan asked nothing of); `vacation` is the
+    // drawing question (a trip covers the day, even for a habit kept running at a reduced target).
+    const excused = isVacationDay(period, vacationWindows, goal.id);
+    const vacation = excused || inVacationWindow(period, vacationWindows, goal.id);
+    // An excused day can't be *scored* done, but a check-in made anyway is still a check-in, and
+    // the grid draws it as both. A weekly habit's week can also be planned at 0 while the days
+    // outside the window are ordinary.
+    const done = excused
+      ? count >= 1
+      : target.frequency === "daily"
+      ? target.targetCount > 0 && count >= target.targetCount
+      : count >= 1;
     return { period, count, done, vacation };
   });
 }

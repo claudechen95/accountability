@@ -278,6 +278,22 @@ describe("scoring a planned vacation week", () => {
     expect(status.periodTarget).toBe(0);
   });
 
+  it("draws a kept habit's trip days as vacation without excusing them", async () => {
+    setGoals(goal({ targetCount: 3 }));
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-24",
+        endDate: "2026-08-26",
+        goalIds: [],
+        plan: [{ week: "2026-W35", goals: { piano: { targetCount: 1 } } }],
+      },
+    ]);
+    const [{ entries }] = await getGoalHistories(U);
+    const day = entries.find((e) => e.period === "2026-08-25")!;
+    expect(day.vacation).toBe(true);
+    expect(day.done).toBe(false);
+  });
+
   it("marks a check-in made on a vacation day as both vacation and done", async () => {
     setGoals(goal({ targetCount: 3 }));
     fakeRedis.seed(`${U}:checkin:piano:2026-08-25`, 1); // inside the window
