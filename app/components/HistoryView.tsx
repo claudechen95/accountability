@@ -276,6 +276,9 @@ function TargetTrendChart({
   vacation: VacationTargetSpan[];
   current: Pick<Goal, "frequency" | "targetCount">;
 }) {
+  // Which vacation span is being hovered or tapped. A native SVG <title> tooltip never shows on a
+  // phone and is unreliable in Safari, so the tooltip is drawn by hand.
+  const [activeVacation, setActiveVacation] = useState<number | null>(null);
   const trend = buildTargetTrend(changes, endDate, vacation, current);
   if (!trend) return null; // target never moved — a flat line is just noise
 
@@ -317,6 +320,24 @@ function TargetTrendChart({
   return (
     <div className="mt-5 pt-4 border-t border-gray-100">
       <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Target over time</p>
+      <div className="relative">
+      {activeVacation !== null && trend.vacation[activeVacation] && (() => {
+        const v = trend.vacation[activeVacation];
+        const base = trend.segments.find((seg) => v.start >= seg.start && v.start <= seg.end) ?? trend.segments[0];
+        const mid = (x(v.start) + x(v.end)) / 2 / CHART.width;
+        return (
+          <div
+            className="absolute z-10 -top-1 -translate-x-1/2 -translate-y-full rounded-lg bg-gray-900 px-2.5 py-1.5 text-[11px] leading-snug text-white shadow-lg pointer-events-none whitespace-nowrap"
+            style={{ left: `${Math.min(80, Math.max(20, mid * 100))}%` }}
+            role="tooltip"
+          >
+            <div className="font-medium">
+              🌴 {shortDate(v.start)}{v.end !== v.start ? ` – ${shortDate(v.end)}` : ""}
+            </div>
+            <div className="text-gray-300">{v.label} (normally {base.label})</div>
+          </div>
+        );
+      })()}
       <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className="w-full" role="img" aria-label="Target over time">
         {targetLevels(trend).map((level) => (
           <g key={level.perWeek}>
@@ -348,7 +369,7 @@ function TargetTrendChart({
         {/* What a vacation week asked instead. Sits on the same axis as the normal line, with a
             dotted drop from it at each end so it reads as a detour from that line, not a second
             habit. A week planned off drops to the bottom level. */}
-        {trend.vacation.map((v) => {
+        {trend.vacation.map((v, i) => {
           const base = trend.segments.find((seg) => v.start >= seg.start && v.start <= seg.end) ?? trend.segments[0];
           const x1 = x(v.start);
           const x2 = Math.max(x(v.end), x1 + 2);
@@ -358,9 +379,17 @@ function TargetTrendChart({
               <line x1={x2} x2={x2} y1={y(base.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={1} strokeDasharray="1.5 2" />
               <line x1={x1} x2={x2} y1={y(v.perWeek)} y2={y(v.perWeek)} stroke={VACATION} strokeWidth={2.5} strokeLinecap="round" />
               {/* A tall invisible box over the span, since a 2.5px line is too thin to hover. */}
-              <rect x={x1} y={Math.min(y(base.perWeek), y(v.perWeek)) - 4} width={x2 - x1} height={Math.abs(y(base.perWeek) - y(v.perWeek)) + 8} fill="transparent">
-                <title>{`🌴 Vacation ${shortDate(v.start)}${v.end !== v.start ? ` – ${shortDate(v.end)}` : ""}\n${v.label} (normally ${base.label})`}</title>
-              </rect>
+              <rect
+                x={x1}
+                y={Math.min(y(base.perWeek), y(v.perWeek)) - 4}
+                width={Math.max(x2 - x1, 8)}
+                height={Math.abs(y(base.perWeek) - y(v.perWeek)) + 8}
+                fill="transparent"
+                className="cursor-pointer"
+                onPointerEnter={() => setActiveVacation(i)}
+                onPointerLeave={() => setActiveVacation((cur) => (cur === i ? null : cur))}
+                onClick={() => setActiveVacation((cur) => (cur === i ? null : i))}
+              />
             </g>
           );
         })}
@@ -386,6 +415,7 @@ function TargetTrendChart({
           </text>
         ))}
       </svg>
+      </div>
       <p className="text-[11px] text-gray-400 mt-1 flex flex-wrap gap-x-3">
         {latest && (
           <span>
