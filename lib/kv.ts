@@ -1047,7 +1047,14 @@ export async function backfillDay(goalId: string, date: string, userId?: string)
   ]);
   const target = targetOn(goal, changes, date, windows);
   // Same rule `buildHistory` colours the cell by.
-  const needed = target.frequency === "daily" ? target.targetCount : Math.min(1, target.targetCount);
+  // A day that asked for nothing (a vacation day) still takes one check-in when the user taps it
+  // on purpose, which is what turns the cell green-and-sky rather than leaving the tap a no-op.
+  const needed =
+    target.targetCount === 0
+      ? 1
+      : target.frequency === "daily"
+      ? target.targetCount
+      : Math.min(1, target.targetCount);
   let count = current;
   for (; count < needed; count++) await addCheckIn(goalId, date, userId);
   return { count };

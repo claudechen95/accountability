@@ -64,6 +64,23 @@ describe("history backfill", () => {
     expect(await cell()).toMatchObject({ count: 1, done: true });
   });
 
+  it("records one check-in on a vacation day, which then reads as vacation and done", async () => {
+    fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 3 })]);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: "2026-08-18",
+        endDate: "2026-08-22",
+        goalIds: ["g"],
+        plan: [{ week: "2026-W34", goals: { g: { targetCount: 0 } } }],
+      },
+    ]);
+    expect(await cell()).toMatchObject({ count: 0, done: false, vacation: true });
+    expect((await tap()).status).toBe(200);
+    expect(await cell()).toMatchObject({ count: 1, done: true, vacation: true });
+    await tap();
+    expect(await cell()).toMatchObject({ count: 1 });
+  });
+
   it("scores the day against the target it had, not today's", async () => {
     fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 6 })]);
     // Seeded newest-first, the order the fake's lists hold; production `rpush`es oldest-first.

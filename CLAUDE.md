@@ -191,7 +191,7 @@ interface Goal {
 
 - **Goal ordering:** drag-and-drop via `@dnd-kit`; done goals sink to the bottom. Persisted via `PATCH /api/goals` with `{ orderedIds }`.
 - **Pull to refresh:** pulling down from the top of a page reloads it. The installed app has no reload button, and moving between tabs keeps the version already open, so this is how a new version arrives without quitting. A pull that starts on a button, a link, a field, or an open sheet is left alone, and so is a sideways drag. The home-screen icon is a copy the phone made when the app was added, and this reload does not replace it.
-- **Backfill:** clicking a missed (gray) history cell marks that day done — `POST /api/checkins` accepts `{ goalId, date }` and tops the day up to the target it was scored against (`backfillDay`), so a habit asking 6 a day turns green in one tap and a repeat tap adds nothing. A failed save keeps the sheet open with a message.
+- **Backfill:** clicking a missed (gray) history cell marks that day done — `POST /api/checkins` accepts `{ goalId, date }` and tops the day up to the target it was scored against (`backfillDay`), so a habit asking 6 a day turns green in one tap and a repeat tap adds nothing. A vacation day that isn't done can be backfilled too: a day that asked for nothing takes exactly one check-in, and the cell becomes the green/sky split. A failed save keeps the sheet open with a message.
 - **Streak units:** the history card labels the streak "day streak" or "week streak" per `goal.frequency`; a bare "🔥 9" over a three-month grid reads as weeks.
 - **Weekly streaks** are counted in weeks. `getWeeklyStreak()` walks back 52.
 

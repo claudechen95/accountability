@@ -189,11 +189,10 @@ function DailyGrid({
                 }
                 const isFuture = entry.period > today;
                 const isToday = entry.period === today;
-                const isMissed = !isFuture && !isToday && !entry.done && !entry.vacation;
                 // Keyed by the day the reflection was *written* (`getReflectionsByWrittenDay`),
                 // which is usually a day the habit was done - the modal writes the text seconds
-                // before the check-in it was gating. So this can't be gated on `isMissed`, which
-                // used to hide every reflection there is.
+                // before the check-in it was gating. So this can't be gated on the day being missed,
+                // which used to hide every reflection there is.
                 const reflection = reflections[entry.period];
                 // A day can be both: a check-in made on a vacation day is drawn as a green/sky
                 // split rather than picking one, so neither fact is lost.
@@ -228,11 +227,14 @@ function DailyGrid({
                   : isToday
                   ? ""
                   : ` · ✗ missed`;
-                const retroHint = isMissed && onBackfill ? "\ntap to backfill" : "";
+                // A vacation day can be backfilled too: it isn't a miss, but a check-in made later
+                // for a day the user was away is still theirs to record.
+                const canBackfill = !isFuture && !isToday && !entry.done;
+                const retroHint = canBackfill && onBackfill ? "\ntap to backfill" : "";
                 const tooltipText = reflection
                   ? `${label}${status}\n"${reflection.length > 80 ? reflection.slice(0, 80) + "…" : reflection}"${retroHint}`
                   : `${label}${status}${retroHint}`;
-                const clickable = isMissed && !!onBackfill;
+                const clickable = canBackfill && !!onBackfill;
                 return (
                   <Tooltip key={di} text={tooltipText}>
                     <div
