@@ -142,7 +142,7 @@ beforeEach(() => {
 });
 
 describe("the nudge ladder over a full day", () => {
-  it("sends three texts, calls three times, then tells the partner", async () => {
+  it("sends three texts, then calls three times", async () => {
     expect(await runDay()).toEqual([
       `18:00 text→${PHONE}`,
       `19:20 text→${PHONE}`,
@@ -150,8 +150,12 @@ describe("the nudge ladder over a full day", () => {
       `20:50 call→${PHONE}`,
       `21:00 call→${PHONE}`,
       `21:10 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
+  });
+
+  it("never texts the partner, however the day ends", async () => {
+    await runDay("26:00");
+    expect(texts.some((t) => t.to === PARTNER)).toBe(false);
   });
 
   it("says the habit out loud on the call", async () => {
@@ -166,17 +170,6 @@ describe("the nudge ladder over a full day", () => {
     expect(await runDay()).toEqual([]);
   });
 
-  it("stops at the calls when there's no partner to escalate to", async () => {
-    seedUser({ partnerPhone: undefined });
-    expect(await runDay()).toEqual([
-      `18:00 text→${PHONE}`,
-      `19:20 text→${PHONE}`,
-      `20:40 text→${PHONE}`,
-      `20:50 call→${PHONE}`,
-      `21:00 call→${PHONE}`,
-      `21:10 call→${PHONE}`,
-    ]);
-  });
 });
 
 // The reason step 4 retries at all: one ring is trivially declined, and being in a meeting is
@@ -184,7 +177,7 @@ describe("the nudge ladder over a full day", () => {
 // a human answering, so lib/call.ts leans on answering-machine detection to tell them apart -
 // getCallOutcome collapses that to reached/missed/pending and this is what the route does with it.
 describe("calling until someone picks up", () => {
-  it("gives up after three attempts and hands over to the partner", async () => {
+  it("gives up after three attempts", async () => {
     const log = await runDay();
     expect(log.filter((l) => l.includes("call"))).toEqual([
       `20:50 call→${PHONE}`,
@@ -193,7 +186,7 @@ describe("calling until someone picks up", () => {
     ]);
   });
 
-  it("stops calling once a person answers, and lets them off the partner alert", async () => {
+  it("stops calling once a person answers, and stops there", async () => {
     const log: string[] = [];
     for (let m = toMin("08:00"); m <= toMin("26:00"); m += 10) {
       const at = fmt(m);
@@ -204,8 +197,8 @@ describe("calling until someone picks up", () => {
       for (const t of texts.slice(seen.t)) log.push(`${at} text→${t.to}`);
       for (const c of calls.slice(seen.c)) log.push(`${at} call→${c.to}`);
     }
-    // One call, and crucially no partner text - answering is a live acknowledgement, unlike a
-    // snooze, so it ends the day for every habit at once.
+    // One call - answering is a live acknowledgement, unlike a snooze, so it ends the day for
+    // every habit at once.
     expect(log).toEqual([
       `18:00 text→${PHONE}`,
       `19:20 text→${PHONE}`,
@@ -229,18 +222,11 @@ describe("calling until someone picks up", () => {
     expect(calls).toHaveLength(3);
   });
 
-  it("delays the partner alert to 30 min after the last call, not the first", async () => {
-    const log = await runDay();
-    expect(log).toContain(`21:10 call→${PHONE}`);
-    expect(log).toContain(`24:00 text→${PARTNER}`);
-    // 30 min after the *first* attempt would have been 21:20.
-    expect(log).not.toContain(`21:20 text→${PARTNER}`);
-  });
 });
 
 // Carriers intercept these ahead of Sendblue on SMS and block every future message from the
 // sender permanently, without ever delivering the inbound webhook - so the ladder would keep
-// calling and alerting the partner about texts that can no longer arrive. Nothing we send may
+// calling about texts that can no longer arrive. Nothing we send may
 // invite one.
 describe("carrier opt-out keywords", () => {
   // Sendblue's documented auto-detected set, plus the carrier-standard ones it doesn't list.
@@ -279,15 +265,15 @@ describe("carrier opt-out keywords", () => {
 });
 
 describe("muting a habit for the day", () => {
-  // A mute is a full exit for that habit: no more texts, no call, and no partner alert either.
+  // A mute is a full exit for that habit: no more texts and no call.
   // It is not a mute button that leaves the accountability running - the user answered, and
   // what they answered about is finished for the day.
-  it("ends that habit's day outright, partner alert included", async () => {
+  it("ends that habit's day outright", async () => {
     fakeRedis.seed(`tester:nudge:muted:salad:${TODAY}`, 1);
     expect(await runDay()).toEqual([]);
   });
 
-  it("muting mid-evening drops the remaining texts, the call and the partner alert", async () => {
+  it("muting mid-evening drops the remaining texts and the call", async () => {
     const log: string[] = [];
     for (let m = toMin("08:00"); m <= toMin("26:00"); m += 10) {
       const at = fmt(m);
@@ -327,10 +313,10 @@ describe("muting a habit for the day", () => {
       `21:50 call→${PHONE}`,
       `22:00 call→${PHONE}`,
       `22:10 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
-    // And the habit the user actually answered about is the only one left out of the alert.
-    expect(texts.at(-1)!.body).toBe("📢 Tester didn't finish today: 🥗 Video Journal");
+    // And the habit the user actually answered about is the only one left out of the reminders.
+    expect(texts.at(-1)!.body).toContain("1. 🥗 Video Journal");
+    expect(texts.at(-1)!.body).not.toContain("Gym");
   });
 
   // The mute a user can actually reach, end to end: the webhook writes it and the tick reads it,
@@ -363,7 +349,7 @@ describe("muting a habit for the day", () => {
       for (const t of texts.slice(seen.t)) log.push(`${at} text→${t.to}`);
       for (const c of calls.slice(seen.c)) log.push(`${at} call→${c.to}`);
     }
-    // Everything after the reply is gone, the partner alert included - a pause is an exit, not
+    // Everything after the reply is gone - a pause is an exit, not
     // a delay, which is the one way it differs from the snooze above.
     expect(log).toEqual([`18:00 text→${PHONE}`]);
   });
@@ -389,10 +375,10 @@ describe("muting a habit for the day", () => {
       `20:50 call→${PHONE}`,
       `21:00 call→${PHONE}`,
       `21:10 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
-    // Gym's ladder ran untouched, and the alert is about Gym alone.
-    expect(texts.at(-1)!.body).toBe("📢 Tester didn't finish today: 🥗 Gym");
+    // Gym's ladder ran untouched, and its reminders are about Gym alone.
+    expect(texts.at(-1)!.body).toContain("2. 🥗 Gym");
+    expect(texts.at(-1)!.body).not.toContain("Journal");
     expect(calls[0].script).toContain("1 habit open today: Gym.");
   });
 
@@ -411,7 +397,7 @@ describe("muting a habit for the day", () => {
 
 describe("snoozing until a time", () => {
   // A hold is not a mute. Slots that pass while it's in effect are skipped, and the ladder
-  // picks back up afterwards: the 20:40 text, the calls, and the partner alert all still happen.
+  // picks back up afterwards: the 20:40 text, and the calls all still happen.
   it("skips the reminders that fall during the hold and resumes after it", async () => {
     const log: string[] = [];
     for (let m = toMin("08:00"); m <= toMin("26:00"); m += 10) {
@@ -428,12 +414,11 @@ describe("snoozing until a time", () => {
       `20:50 call→${PHONE}`,
       `21:00 call→${PHONE}`,
       `21:10 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
   });
 
   // Calls wait rather than being spent during the hold, so a snooze that outlasts the first
-  // call time still gets its three attempts, and the partner alert moves with them.
+  // call time still gets its three attempts, and the rest of the ladder moves with them.
   it("holds the calls too, then runs them once the time has passed", async () => {
     const log: string[] = [];
     for (let m = toMin("08:00"); m <= toMin("26:00"); m += 10) {
@@ -449,7 +434,6 @@ describe("snoozing until a time", () => {
       `21:00 call→${PHONE}`,
       `21:10 call→${PHONE}`,
       `21:20 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
   });
 
@@ -478,13 +462,13 @@ describe("snoozing until a time", () => {
 
   // A hold that nothing can ever clear is a mute, and a silent one. Salad's ladder doesn't
   // overhang midnight, so after 00:00 no tick looks at its nudge day again (the carryover pass
-  // filters it out) - a hold until 1am would therefore keep the calls and the partner alert
+  // filters it out) - a hold until 1am would therefore keep the calls
   // waiting for a minute that never arrives on any anchor. "1 until 1am" was an undocumented
   // mute with no record of itself anywhere.
   //
   // So the reply is clamped to the latest minute that still leaves the rest of the ladder room
   // to run, and the rest of the ladder runs.
-  it("pulls a hold back when it would outlast the ladder, and still alerts the partner", async () => {
+  it("pulls a hold back when it would outlast the ladder, and still places the calls", async () => {
     const log: string[] = [];
     for (let m = toMin("08:00"); m <= toMin("26:00"); m += 10) {
       const at = fmt(m);
@@ -502,7 +486,6 @@ describe("snoozing until a time", () => {
       `23:00 call→${PHONE}`,
       `23:10 call→${PHONE}`,
       `23:20 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
   });
 
@@ -524,7 +507,6 @@ describe("snoozing until a time", () => {
       `25:00 call→${PHONE}`, // 01:00, the minute the hold named
       `25:10 call→${PHONE}`,
       `25:20 call→${PHONE}`,
-      `25:50 text→${PARTNER}`,
     ]);
   });
 });
@@ -558,7 +540,7 @@ describe("per-habit scheduling", () => {
   it("gives a habit configured past DAY_END a full ladder, not a truncated one", async () => {
     fakeRedis.seed("tester:goals", [{ ...salad, name: "Piano Session", nudgeTime: "22:30" }]);
     // Three texts at the 20-minute floor rather than the single reminder a closed span used to
-    // collapse to, then its own call ladder, then the partner - the last two after midnight.
+    // collapse to, then its own call ladder - the last of it after midnight.
     expect(await runDay()).toEqual([
       `22:30 text→${PHONE}`,
       `22:50 text→${PHONE}`,
@@ -566,7 +548,6 @@ describe("per-habit scheduling", () => {
       `23:20 call→${PHONE}`,
       `23:30 call→${PHONE}`,
       `23:40 call→${PHONE}`,
-      `24:10 text→${PARTNER}`, // 00:10 the following morning
     ]);
   });
 
@@ -600,38 +581,9 @@ describe("per-habit scheduling", () => {
       `21:50 call→${PHONE}`,
       `22:00 call→${PHONE}`,
       `22:10 call→${PHONE}`,
-      `24:00 text→${PARTNER}`,
     ]);
   });
 
-  // The day is not missed at 10:40pm. Video Journal's ladder finishes its calls at 22:10 and
-  // the partner text used to leave then; a check-in before midnight has to be able to stop it.
-  it("waits until midnight to say a 9pm habit was missed", async () => {
-    fakeRedis.seed("tester:goals", [
-      { ...salad, id: "journal", name: "Video Journal", emoji: "📝", nudgeTime: "21:00" },
-    ]);
-    const log = await runDay();
-    expect(log).not.toContain(`22:40 text→${PARTNER}`);
-    expect(log.filter((l) => l.includes(PARTNER))).toEqual([`24:00 text→${PARTNER}`]);
-    expect(texts.at(-1)!.body).toBe("📢 Tester didn't finish today: 📝 Video Journal");
-  });
-
-  it("drops that midnight text when the habit is checked in at 11:30pm", async () => {
-    fakeRedis.seed("tester:goals", [
-      { ...salad, id: "journal", name: "Video Journal", nudgeTime: "21:00" },
-    ]);
-    const log: string[] = [];
-    for (let m = toMin("21:00"); m <= toMin("26:00"); m += 10) {
-      const at = fmt(m);
-      if (at === "23:30") fakeRedis.seed(`tester:checkin:journal:${TODAY}`, 1);
-      const seen = { t: texts.length, c: calls.length };
-      await tickAt(at);
-      for (const t of texts.slice(seen.t)) log.push(`${at} text→${t.to}`);
-      for (const c of calls.slice(seen.c)) log.push(`${at} call→${c.to}`);
-    }
-    expect(log.filter((l) => l.includes(PARTNER))).toEqual([]);
-    expect(log).toContain(`22:10 call→${PHONE}`);
-  });
 });
 
 // A habit can be set to nudge at any hour, so its ladder can outrun the calendar day that
@@ -650,7 +602,6 @@ describe("a ladder that runs past midnight", () => {
       `24:20 call→${PHONE}`,
       `24:30 call→${PHONE}`,
       `24:40 call→${PHONE}`,
-      `25:10 text→${PARTNER}`, // 01:10
     ]);
   });
 
@@ -686,15 +637,12 @@ describe("a ladder that runs past midnight", () => {
     expect(log).toEqual([`23:30 text→${PHONE}`, `23:50 text→${PHONE}`, `24:10 text→${PHONE}`]);
   });
 
-  // The missed-day text waits for midnight, and that is the only thing an ordinary evening
-  // habit still owes after the clock rolls over. Replaying its texts or placing a new call
-  // there would resend the whole evening, and a second partner text would mean the claim failed.
-  it("sends the missed-day text once at midnight and does not replay the evening", async () => {
-    const log = await runDay();
-    expect(log.filter((l) => l.includes(PARTNER))).toEqual([`24:00 text→${PARTNER}`]);
-    expect(log.filter((l) => toMin(l.slice(0, 5)) >= toMin("24:00"))).toEqual([
-      `24:00 text→${PARTNER}`,
-    ]);
+
+  // An ordinary evening habit owes nothing once the clock rolls over. Replaying its texts or
+  // placing a new call there would resend the whole evening.
+  it("does not replay the evening after midnight", async () => {
+    const log = await runDay("26:00");
+    expect(log.filter((l) => toMin(l.slice(0, 5)) >= toMin("24:00"))).toEqual([]);
   });
 
   it("starts the new day's ladder without help from the old one", async () => {
@@ -709,7 +657,7 @@ describe("a ladder that runs past midnight", () => {
 
 describe("a habit with its own gap between texts", () => {
   // The spread from midnight lands the second text at 07:20. A gap of 30 keeps the three texts
-  // in the hour after the reminder, then the call and the partner text follow on the same clock.
+  // in the hour after the reminder, then the calls follow on the same clock.
   it("texts every 30 minutes from midnight, then calls", async () => {
     fakeRedis.seed("tester:goals", [{ ...salad, nudgeTime: "00:00", nudgeIntervalMin: 30 }]);
     const log: string[] = [];
@@ -727,7 +675,6 @@ describe("a habit with its own gap between texts", () => {
       `01:10 call→${PHONE}`,
       `01:20 call→${PHONE}`,
       `01:30 call→${PHONE}`,
-      `02:00 text→${PARTNER}`,
     ]);
   });
 
@@ -750,7 +697,6 @@ describe("a habit with its own gap between texts", () => {
       `23:40 call→${PHONE}`,
       `23:50 call→${PHONE}`,
       `24:00 call→${PHONE}`,
-      `24:30 text→${PARTNER}`,
     ]);
   });
 });
@@ -771,12 +717,12 @@ describe("idempotence", () => {
     for (let i = 0; i < 10; i++) await tickAt("22:20");
     expect(calls).toHaveLength(3);
 
-    // 22:50 is when the partner text used to go out. It now waits for midnight, and ten
-    // replays of that tick still send it exactly once.
+    // Nothing follows the last call, however often the later ticks replay.
+    const textsAfterCalls = texts.length;
     for (let i = 0; i < 10; i++) await tickAt("22:50");
-    expect(texts.filter((t) => t.to === PARTNER)).toHaveLength(0);
     for (let i = 0; i < 10; i++) await tickAt("24:00");
-    expect(texts.filter((t) => t.to === PARTNER)).toHaveLength(1);
+    expect(calls).toHaveLength(3);
+    expect(texts).toHaveLength(textsAfterCalls);
   });
 
   it("rejects a tick without the shared secret", async () => {

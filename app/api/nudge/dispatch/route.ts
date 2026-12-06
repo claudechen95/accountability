@@ -7,9 +7,6 @@ import {
   setNudgeMuted,
   getNudgeSnoozedUntil,
   claimNudgeSlot,
-  claimEscalation,
-  getEscalationTime,
-  claimPartnerAlert,
   claimCallAttempt,
   recordCallSid,
   getCallAttempts,
@@ -28,10 +25,8 @@ import {
   callScript,
   nextCallTime,
   crossesMidnight,
-  partnerAlertAt,
   nudgeAnchors,
   MAX_CALL_ATTEMPTS,
-  PARTNER_ALERT_DELAY_MIN,
   type NudgeAnchor,
 } from "@/lib/nudges";
 import { REPLY_HINT } from "@/lib/snooze";
@@ -40,7 +35,7 @@ import { isCallConfigured, placeCall, getCallOutcome } from "@/lib/call";
 import { isPushConfigured } from "@/lib/push";
 import { sendPushToAll } from "@/lib/web-push";
 
-type Step = "text" | "call" | "reached" | "partner" | "push";
+type Step = "text" | "call" | "reached" | "push";
 
 // The notification carries the habit lines only. The text-reply instructions name "pause", and a
 // notification has no reply channel, so that sentence stays on the SMS.
@@ -61,7 +56,7 @@ async function sendReminderPush(user: UserRecord, list: string): Promise<boolean
 }
 
 /**
- * Runs the whole five-step ladder for one user against one nudge day, and reports which steps
+ * Runs the whole four-step ladder for one user against one nudge day, and reports which steps
  * actually fired. Both anchors go through here unchanged: an overnight ladder isn't a special
  * case with its own rules, it's the same ladder being asked about a day that started yesterday.
  */
@@ -71,15 +66,15 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
   const steps: Step[] = [];
 
   const candidates = await getNudgeCandidates(date, uid);
-  // The carryover pass still sees every unfinished habit. The "didn't finish today" text waits
-  // for midnight, and this is the pass that can send it. Texts and new calls do not: replaying
-  // them here would resend the whole evening. `ladderStillRunning` is that split.
+  // The carryover pass still reads every unfinished habit, but only a ladder that overhangs
+  // midnight acts on it: replaying the others would resend the whole evening.
+  // `ladderStillRunning` is that split.
   if (candidates.length === 0) return steps;
   const ladderStillRunning = (g: { nudgeTime?: string; nudgeIntervalMin?: number | null }) =>
     !carryover || crossesMidnight(g.nudgeTime, g.nudgeIntervalMin);
 
   // A habit the user has already answered about is out of the ladder entirely - no texts, no
-  // calls, and no place in the partner alert (see isNudgeMuted). Filtered here, once, so every
+  // calls (see isNudgeMuted). Filtered here, once, so every
   // step below works off a single list of habits that are genuinely still outstanding.
   const due = getPendingNudges(candidates, dow, nowMin);
   const mutedFlags = await Promise.all(due.map((g) => isNudgeMuted(uid, g.id, date)));
@@ -87,17 +82,14 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
   if (pending.length === 0) return steps;
 
   // A snooze holds a habit until the minute the reply named, then the ladder carries on. While
-  // the hold is in effect the habit is out of this tick's texts and calls, and it keeps the
-  // partner alert waiting (attemptsRemain, below). Text slots that pass during the hold are
+  // the hold is in effect the habit is out of this tick's texts and calls. Text slots that pass during the hold are
   // claimed anyway: dueSlotIndices would otherwise replay every one of them on the tick the
   // hold ends, which is a burst of reminders the user asked not to get.
   const snoozeUntils = await Promise.all(pending.map((g) => getNudgeSnoozedUntil(uid, g.id, date)));
   const active: typeof pending = [];
-  let held = false;
   for (let i = 0; i < pending.length; i++) {
     const until = snoozeUntils[i];
     if (until != null && nowMin < until) {
-      held = true;
       const indices = dueSlotIndices(nudgeSlots(pending[i].nudgeTime, pending[i].nudgeIntervalMin), nowMin);
       await Promise.all(indices.map((slot) => claimNudgeSlot(uid, pending[i].id, date, slot)));
     } else {
@@ -127,8 +119,8 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
       // stop/unsubscribe/cancel/opt out/revoke/end/quit and the carrier intercepts them ahead of
       // Sendblue on SMS: any of those permanently blocks every future message to this number,
       // transactional included, and never delivers the inbound webhook - so the ladder would keep
-      // calling and alerting the partner about texts that can no longer arrive. Offering "done"
-      // and "pause" is part of that defence: a user who finished the habit, or who means to skip
+      // calling about texts that can no longer arrive. Offering "done" and "pause" is part of
+      // that defence: a user who finished the habit, or who means to skip
       // today, needs a word for it, or they improvise one, and the words people improvise are
       // exactly the reserved ones.
       await sendText(user.phone, `⏰ Still pending:\n${list}\n${REPLY_HINT}`);
@@ -136,8 +128,8 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
     }
   }
 
-  // Calls and the partner text need a number. A subscription on its own still received the
-  // reminders above, and nothing past here can be delivered without a phone.
+  // Calls need a number. A subscription on its own still received the reminders above, and
+  // nothing past here can be delivered without a phone.
   if (!user.phone) return steps;
 
   // Step 4, one ladder per habit, each hanging off its own last text. Resolving the previous
@@ -146,9 +138,6 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
   const callable = isCallConfigured();
   const dueCalls: { goal: (typeof pending)[number]; attempt: number }[] = [];
   const reachedIds: string[] = [];
-  // A held habit still has its ladder ahead of it, so the partner alert waits with it.
-  let attemptsRemain = held;
-  let lastAttemptAt: number | null = null;
 
   // Habits due on the same tick share one placed call and therefore one sid, so asking Twilio
   // about each of them separately would poll the same call several times per tick.
@@ -161,18 +150,11 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
   for (const g of active) {
     const open = ladderStillRunning(g);
     const start = habitCallStart(g.nudgeTime, g.nudgeIntervalMin);
-    if (open && nowMin < start) {
-      attemptsRemain = true; // its texts are still running
-      continue;
-    }
-    // A closed ladder already claimed this in the evening. Claiming it again after midnight
-    // would stamp "now" over the real time and pull the partner text off the evening's clock.
-    if (open) await claimEscalation(uid, date, nowMin);
+    if (open && nowMin < start) continue; // its texts are still running
     if (open && !callable) continue;
 
     const attempts = await getCallAttempts(uid, g.id, date, MAX_CALL_ATTEMPTS);
     const last = attempts[attempts.length - 1];
-    if (last && (lastAttemptAt == null || last.at > lastAttemptAt)) lastAttemptAt = last.at;
 
     if (last?.sid) {
       const outcome = await outcomeOf(last.sid);
@@ -183,10 +165,7 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
         reachedIds.push(g.id);
         continue;
       }
-      if (outcome === "pending") {
-        attemptsRemain = true; // still ringing; decide on the next tick
-        continue;
-      }
+      if (outcome === "pending") continue; // still ringing; decide on the next tick
     }
 
     // The evening is over. Do not start a new call at 12:10 for a ladder that finished at 10.
@@ -194,7 +173,6 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
 
     const nextAt = nextCallTime(attempts.length, last?.at ?? null, start);
     if (nextAt == null) continue; // this habit's attempts are spent
-    attemptsRemain = true;
     if (nowMin >= nextAt) dueCalls.push({ goal: g, attempt: attempts.length });
   }
 
@@ -227,29 +205,13 @@ async function runLadder(user: UserRecord, anchor: NudgeAnchor): Promise<Step[]>
     return steps;
   }
 
-  // Step 5, once no habit has a call attempt left. The text says the day was missed, so an
-  // afternoon or evening time waits for midnight (`partnerAlertAt`). A check-in before that
-  // tick removes the habit from `active` and the text never goes out. The countdown still runs
-  // from the last attempt placed, falling back to the escalation time when nothing was dialled.
-  if (attemptsRemain) return steps;
-  const base = lastAttemptAt ?? (await getEscalationTime(uid, date));
-  if (base != null && nowMin >= partnerAlertAt(base + PARTNER_ALERT_DELAY_MIN)) {
-    if (user.partnerPhone && (await claimPartnerAlert(uid, date))) {
-      // Muted habits are already out of `pending`, so the alert names only what the user never
-      // answered about - answering is a full exit, not a mute on your own phone.
-      const names = active.map((g) => `${g.emoji} ${g.name}`).join(", ");
-      await sendText(user.partnerPhone, `📢 ${user.label} didn't finish today: ${names}`);
-      steps.push("partner");
-    }
-  }
-
   return steps;
 }
 
 // Triggered every 10 minutes by an external cron-job.org schedule (see CLAUDE.md). The window
 // has to cover every hour a ladder can run in, which since habits may be configured past 22:00
 // means round the clock rather than the 8am–11pm it used to be: a 23:30 habit's third text lands
-// at 00:10 and its partner alert at 01:10.
+// at 00:10 and its last call at 00:40.
 //
 // Secured with a plain shared secret rather than a signing scheme since the caller is a plain
 // HTTP cron service, not a webhook provider with its own verification SDK.

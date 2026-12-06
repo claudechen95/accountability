@@ -5,7 +5,6 @@ import { addDaysToDateStr, dayOfWeek } from "./dates";
 //   1-3. three texts. By default spread evenly from the habit's nudgeTime toward DAY_END;
 //        a habit with nudgeIntervalMin uses that many minutes between texts instead
 //   4.   a phone call ladder, starting a tick after that habit's last text
-//   5.   a text to the user's accountability partner, PARTNER_ALERT_DELAY_MIN after the last call
 // Everything here is pure - the weekday, clock, and habit list are passed in - so the dispatch
 // route (app/api/nudge/dispatch/route.ts) and the inbound reply handler
 // (app/api/nudge/inbound/route.ts) can share it without either one owning the clock.
@@ -14,7 +13,7 @@ import { addDaysToDateStr, dayOfWeek } from "./dates";
 //
 // Every time in here is an integer count of minutes from **midnight of the habit's nudge day**,
 // and it is allowed to exceed MINUTES_PER_DAY: a habit that starts nudging at 23:30 has its
-// third text at 1450 and its partner alert at 1540, both of which fall on the following calendar
+// third text at 1450 and its last call at 1510, both of which fall on the following calendar
 // date while still belonging to the evening that started them.
 //
 // This used to be "HH:MM" strings compared with `>=`, which cannot express that at all. A time
@@ -53,13 +52,14 @@ export const MAX_CALL_ATTEMPTS = 3;
 // quantised to the 10-minute tick rate - a shorter backoff would simply round up to it.
 export const CALL_RETRY_MIN = 10;
 
-// How long after the ladder's last call the user has to finish before their partner is told.
-export const PARTNER_ALERT_DELAY_MIN = 30;
+// Room kept after the ladder's last call before its day counts as over. It sizes the overnight
+// window and the snooze cap, so a late answer to the final call still lands on a running ladder.
+export const LADDER_GRACE_MIN = 30;
 
 export const MINUTES_PER_DAY = 24 * 60;
 
 // How far past midnight the dispatch route keeps looking back at yesterday's ladders. A habit
-// can only overhang by so much - the worst case is nudging at 23:59, whose partner alert lands
+// can only overhang by so much - the worst case is nudging at 23:59, whose ladder ends
 // at 01:39 - and the retry backoff can stretch that when dispatch has been down, so this is a
 // deliberately generous bound rather than a tight one. It decides two things that must agree:
 // how long a nudge claim has to survive (lib/kv.ts's nudgeClaimTtl) and when the second pass
@@ -125,14 +125,14 @@ export function formatHHMM(minutes: number): string {
  *
  * A requested gap is pulled into range rather than refused. Below MIN_SLOT_GAP_MIN the three
  * texts would land inside one or two cron ticks and read as a single reminder. Above the cap
- * the partner alert would fall at or after the carryover window closes (the last tick that
- * still looks at yesterday is 10 minutes before that), so the calls and the alert would quietly
+ * the ladder would end at or after the carryover window closes (the last tick that
+ * still looks at yesterday is 10 minutes before that), so its calls would quietly
  * never happen. The largest gap that still finishes on that tick is what gets used instead.
  */
 export function textGap(nudgeTime?: string, intervalMin?: number | null): number | undefined {
   if (intervalMin == null || !Number.isFinite(intervalMin)) return undefined;
   const start = toMinutes(nudgeTime ?? DEFAULT_NUDGE_TIME);
-  const tail = (MAX_CALL_ATTEMPTS - 1) * CALL_RETRY_MIN + PARTNER_ALERT_DELAY_MIN;
+  const tail = (MAX_CALL_ATTEMPTS - 1) * CALL_RETRY_MIN + LADDER_GRACE_MIN;
   // The dispatch tick is every 10 minutes, and the carryover pass stops once nowMin reaches
   // CARRYOVER_WINDOW_MIN. The last tick that can still finish this ladder is one tick before that.
   const lastTick = MINUTES_PER_DAY + CARRYOVER_WINDOW_MIN - CALL_RETRY_MIN;
@@ -184,15 +184,15 @@ export function habitCallStart(nudgeTime?: string, intervalMin?: number | null):
 }
 
 /**
- * How long a ladder takes from its first call to its partner alert. Independent of the habit's
+ * How long a ladder takes from its first call to the end of its grace. Independent of the habit's
  * clock, so it's also how much room any *delayed* ladder still needs ahead of it (see
  * maxSnoozeUntil).
  */
-export const LADDER_TAIL_MIN = (MAX_CALL_ATTEMPTS - 1) * CALL_RETRY_MIN + PARTNER_ALERT_DELAY_MIN;
+export const LADDER_TAIL_MIN = (MAX_CALL_ATTEMPTS - 1) * CALL_RETRY_MIN + LADDER_GRACE_MIN;
 
 /**
  * The latest minute this habit's ladder can reach if nothing is delayed - the last call attempt
- * plus the partner-alert wait. Used only to decide whether a ladder overhangs midnight and so
+ * plus the grace. Used only to decide whether a ladder overhangs midnight and so
  * needs yesterday's pass; the real end can be later, which CARRYOVER_WINDOW_MIN allows for.
  */
 export function ladderEnd(nudgeTime?: string, intervalMin?: number | null): number {
@@ -204,36 +204,15 @@ export function crossesMidnight(nudgeTime?: string, intervalMin?: number | null)
   return ladderEnd(nudgeTime, intervalMin) >= MINUTES_PER_DAY;
 }
 
-// Noon on the nudge day's clock. An alert earlier than this is a ladder that started
-// at midnight and has already crossed into the morning, so it is not held for the
-// *next* midnight. One later than this is still inside the calendar day it would be
-// calling missed.
-const PARTNER_ALERT_MORNING_END = 12 * 60;
-
-/**
- * When the "didn't finish today" text may actually go out.
- *
- * `natural` is the last call plus the half-hour wait. That text is a report that the
- * day was missed, so it cannot go out while the day is still open: an afternoon or
- * evening time waits for midnight, and a check-in before that tick still stops it.
- * A ladder that already runs past midnight keeps the later minute. A ladder that
- * finishes in the morning, because it started at midnight, is already on the far
- * side of midnight and stays on its own clock.
- */
-export function partnerAlertAt(natural: number): number {
-  if (natural >= MINUTES_PER_DAY || natural < PARTNER_ALERT_MORNING_END) return natural;
-  return MINUTES_PER_DAY;
-}
-
 /**
  * The latest minute a snooze may hold this habit and still have the rest of its ladder happen.
  *
- * A hold is a delay, not an exit - the partner alert waits for it rather than being cancelled by
- * it. That's only true while a dispatch tick can still *see* the habit's nudge day, and the
+ * A hold is a delay, not an exit - the rest of the ladder waits for it rather than being cancelled
+ * by it. That's only true while a dispatch tick can still *see* the habit's nudge day, and the
  * window is not open-ended: a ladder that doesn't overhang midnight is not called again after it
- * (the carryover pass sends the missed-day text and does not place calls), and one that does is
+ * (the carryover pass does not place calls), and one that does is
  * dropped once CARRYOVER_WINDOW_MIN is up. A hold
- * set beyond that is never cleared by anything, so the calls and the alert it was keeping waiting
+ * set beyond that is never cleared by anything, so the calls it was keeping waiting
  * simply never happen - an exit the user never asked for and nothing records. There *is* a way to
  * ask for one ("pause", which writes a mute and says so), and this is not it.
  *
@@ -282,7 +261,7 @@ export function callScript(label: string, habitNames: string[]): string {
 
 /**
  * The single source of truth for "is this habit still pending" - the text dispatch, the call,
- * the partner alert, and the inbound reply handler all run off it, so they can't disagree.
+ * and the inbound reply handler all run off it, so they can't disagree.
  *
  * `dow` and `nowMin` belong to the habit's *nudge day*, which after midnight is not the current
  * calendar day: at 00:20 a ladder anchored on yesterday is evaluated with yesterday's weekday

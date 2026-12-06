@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 // Edits one of the two numbers on a UserRecord: `phone` (where the nudge texts and the
-// escalation call go) or `partnerPhone` (who hears about it when the ladder runs out). PATCH
+// escalation call go) or `partnerPhone` (whose devices hear about this user's live check-ins). PATCH
 // only touches the key it's given, so saving one never clears the other.
 export default function EditPhoneForm({
   id,

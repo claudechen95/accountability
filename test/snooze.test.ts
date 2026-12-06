@@ -257,7 +257,7 @@ describe("formatting", () => {
 
 // A hold is a delay, so it may not outlive the window in which a dispatch tick still looks at the
 // habit's nudge day - past that there is nothing left to resume the ladder, and the snooze would
-// be a silent mute that also cancels the partner alert.
+// be a silent mute that also cancels the calls.
 describe("snoozeHold", () => {
   const EVENING = "18:00"; // ladder ends at 21:40, so the cap is 23:00
   const LATE = "23:30"; // overhangs midnight, so the cap runs to 02:00

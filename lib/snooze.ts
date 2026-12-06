@@ -7,11 +7,9 @@ import { formatHHMM, maxSnoozeUntil, MINUTES_PER_DAY } from "./nudges";
  *                      record as the button, so the ladder stops because the habit is finished
  *                      and the partner hears about the check-in.
  *   "1 2 until 15:30"  a delay. Several numbers share one time, and several times can share one
- *                      reply ("1 until 15:30 and 2 until 4pm"). The ladder resumes afterwards,
- *                      partner alert included.
+ *                      reply ("1 until 15:30 and 2 until 4pm"). The ladder resumes afterwards.
  *   "pause 1"          a deliberate skip. That habit is finished being asked about for the day:
- *                      no more texts, no call, and no partner alert - the same full exit as
- *                      answering the phone. The habit stays unchecked.
+ *                      no more texts and no call - the same full exit as answering the phone. The habit stays unchecked.
  *
  * Pause is here because a snooze needs a time the user intends to actually do the thing, and
  * "I'm not doing it today, on purpose" has no such time. Without it the only exits were checking
@@ -213,7 +211,7 @@ export interface SnoozeHold {
  * yesterday, so a wall-clock 01:00 today is minute 1500 on it - that's the frame every deadline
  * in the ladder is in. And the hold is clamped to maxSnoozeUntil, because a snooze is a delay and
  * a hold set past the end of the nudge day would be a silent exit instead: nothing would ever
- * clear it, so the calls and the partner alert it holds back would never happen. A request past
+ * clear it, so the calls it holds back would never happen. A request past
  * the cap is pulled back to it rather than refused - the user asked for as late as possible, and
  * that's what they get.
  *

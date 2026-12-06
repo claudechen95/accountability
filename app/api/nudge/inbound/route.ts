@@ -101,9 +101,8 @@ async function POSTHandler(req: Request) {
           body_ = `Nothing's nudging you right now. ${REPLY_HINT}`;
         } else if (parsed.kind === "pause") {
           // A pause is the same full exit as answering the phone (setNudgeMuted): no further
-          // texts, no call, and no place in the partner alert. Scoped exactly like a snooze -
-          // only habits already nudging - because a reply can only be about a question that has
-          // been asked. A bare "pause" means all of those, which is every habit this reply
+          // texts, no call. Scoped exactly like a snooze - only habits already nudging - because
+          // a reply can only be about a question that has been asked. A bare "pause" means all of those, which is every habit this reply
           // could plausibly be about.
           const named = parsed.numbers;
           const targets =

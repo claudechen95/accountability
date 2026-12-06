@@ -90,7 +90,7 @@ describe("authorization", () => {
 
 // The case a snooze can't express: the user has decided against the habit today, so there is no
 // later time to name. A pause is the same full exit as answering the phone - no more texts, no
-// call, and no partner alert - and it is a delay in no sense, so it writes no hold.
+// call - and it is a delay in no sense, so it writes no hold.
 describe("pausing for the day", () => {
   it("mutes every habit that is nudging when the reply names no numbers", async () => {
     await reply("pause");
@@ -214,7 +214,7 @@ describe("snoozing the habits a reply names", () => {
   });
 
   // A hold has to stay inside the window the dispatch tick still looks at the nudge day in, or
-  // it cancels the calls and the partner alert instead of delaying them. The reply is honoured as
+  // it cancels the calls instead of delaying them. The reply is honoured as
   // far as it can be, and the confirmation names the time that was actually written - the gap
   // between what was asked and what was stored is the whole reason it says why.
   it("pulls a hold back to the latest minute the ladder can still finish in", async () => {

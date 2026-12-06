@@ -359,7 +359,7 @@ function secondsUntilMidnightPST(): number {
 
 /**
  * How long a nudge claim has to survive. Not midnight: a habit nudging at 23:30 is still being
- * called about at 00:10 and still owes its partner an alert at 01:00, all of it filed under the
+ * called about at 00:10, all of it filed under the
  * date the evening started on. Expiring at midnight would drop that ladder's "already sent"
  * record mid-flight, and the next tick would cheerfully start it again from slot 0.
  *
@@ -372,7 +372,7 @@ function nudgeClaimTtl(): number {
 
 // "This habit is finished nudging for today." Set when the user answers - by text (the inbound
 // webhook) or by picking up the phone (the dispatch route) - and it's a full exit for that
-// habit: no further texts, no calls, and no place in the partner alert.
+// habit: no further texts, no calls.
 //
 // Keyed per goal, and that is the whole point. The flag it replaced was per *user*, so a reply
 // to a habit nudging at 11am silenced a habit that wouldn't have said a word until 9pm - which
@@ -389,7 +389,7 @@ export async function setNudgeMuted(userId: string | undefined, goalId: string, 
 
 // "Hold this habit until this minute, then carry on." Set by a text reply of the shape
 // `1 2 until 15:30` (see lib/snooze.ts). It is not a mute: texts and calls wait until the
-// minute and then the ladder resumes, partner alert included.
+// minute and then the ladder resumes.
 //
 // `untilMin` is minutes from midnight of the nudge day named by `date`, the same frame as
 // every other deadline in the ladder, so a hold that ends after midnight stores 1500 rather
@@ -430,30 +430,9 @@ export async function claimNudgeSlot(
   return result !== null;
 }
 
-// Claims the once-a-day moment the ladder runs out of texts, storing *when* it happened so the
-// partner alert can be scheduled relative to the real event rather than a hardcoded hour.
-// This is the escalation *step*, not the call: it's claimed even when the call is impossible
-// (no Twilio credentials), because the partner alert hangs off this timestamp and must not
-// depend on a call having been placed.
-//
-// `atMin` - here and on every call attempt below - is minutes from midnight of the *nudge day*
-// named by `date`, so a step that happens after midnight stores 1450 rather than the "00:10"
-// that would sort before everything else in its own ladder. See the header of lib/nudges.ts.
-export async function claimEscalation(
-  userId: string | undefined,
-  date: string,
-  atMin: number
-): Promise<boolean> {
-  const result = await kv.set(k(userId, `nudge:escalated:${date}`), atMin, {
-    nx: true,
-    ex: nudgeClaimTtl(),
-  });
-  return result !== null;
-}
-
-export async function getEscalationTime(userId: string | undefined, date: string): Promise<number | null> {
-  return await kv.get<number>(k(userId, `nudge:escalated:${date}`));
-}
+// `atMin` on every call attempt below is minutes from midnight of the *nudge day* named by
+// `date`, so a step that happens after midnight stores 1450 rather than the "00:10" that would
+// sort before everything else in its own ladder. See the header of lib/nudges.ts.
 
 // One record per call attempt (step 4 rings up to MAX_CALL_ATTEMPTS times). `sid` is filled in
 // after Twilio accepts the call, so a later tick can ask what became of it; it's absent when the
@@ -513,16 +492,6 @@ export async function getCallAttempts(
     attempts.push(entry);
   }
   return attempts;
-}
-
-// Claims the one "your partner didn't finish" text per user per day. Deliberately separate from
-// the call claim: the call and the alert fire on different ticks, so one key can't gate both.
-export async function claimPartnerAlert(userId: string | undefined, date: string): Promise<boolean> {
-  const result = await kv.set(k(userId, `nudge:partner-alerted:${date}`), 1, {
-    nx: true,
-    ex: nudgeClaimTtl(),
-  });
-  return result !== null;
 }
 
 // --- Period helpers ---
@@ -2106,7 +2075,7 @@ export interface UserRecord {
   label: string;
   checkinTopic?: string; // ntfy topic for habit completions
   phone?: string; // E.164 number for escalating text nudges (Sendblue) and the escalation call
-  partnerPhone?: string; // E.164 number told when the ladder runs out (see lib/nudges.ts)
+  partnerPhone?: string; // E.164 number whose owner hears this user's live check-ins (see lib/checkin-notify.ts)
   // Bottom-nav tabs this user has switched off in /admin, by `TabDef.key` (see lib/tabs.ts).
   // Absent or empty means every tab shows, so a user record written before this existed reads
   // as "show everything" rather than as "hide everything".

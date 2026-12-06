@@ -9,7 +9,6 @@ import {
   nextCallTime,
   ladderEnd,
   crossesMidnight,
-  partnerAlertAt,
   maxSnoozeUntil,
   LADDER_TAIL_MIN,
   CALL_RETRY_MIN,
@@ -25,7 +24,7 @@ import {
 import type { GoalStatus } from "@/lib/types";
 
 // getPendingNudges is the single source of truth for "is this habit still pending" - the text
-// dispatch, the escalation call, the partner alert, and the inbound reply handler all run off
+// dispatch, the escalation call, and the inbound reply handler all run off
 // it, so they can't disagree. It's pure by design: the weekday and clock are passed in rather
 // than read from the environment.
 //
@@ -180,8 +179,8 @@ describe("nudgeSlots", () => {
 
   it("pulls a gap back when the ladder would finish after the carryover window", () => {
     // 23:50 plus two hours would still be texting well after 3am, which is when yesterday's
-    // ladder stops being looked at. The gap that gets used is the widest one whose partner
-    // alert still lands on a tick inside that window.
+    // ladder stops being looked at. The gap that gets used is the widest one whose ladder
+    // still ends on a tick inside that window.
     const gap = textGap("23:50", 120)!;
     expect(gap).toBeLessThan(120);
     expect(gap).toBeGreaterThanOrEqual(MIN_SLOT_GAP_MIN);
@@ -249,7 +248,7 @@ describe("nextCallTime", () => {
     expect(nextCallTime(2, at("22:00"), at("21:50"))).toBe(at("22:10"));
   });
 
-  it("returns null once the attempts are spent, which is what hands over to the partner", () => {
+  it("returns null once the attempts are spent, which is what ends the call ladder", () => {
     expect(nextCallTime(MAX_CALL_ATTEMPTS, at("22:10"), at("21:50"))).toBeNull();
   });
 
@@ -290,9 +289,7 @@ describe("habitCallStart", () => {
   });
 });
 
-// Which ladders keep texting and calling after midnight. The missed-day text is separate:
-// an ordinary evening habit still owes that one text at midnight, and must not owe its
-// reminders again. partnerAlertAt is what draws that line.
+// Which ladders keep texting and calling after midnight; every other habit's day ends at midnight.
 describe("crossesMidnight", () => {
   it("is false for every habit that finishes inside its own day", () => {
     for (const t of ["09:00", "18:00", "21:00", "21:30"]) {
@@ -301,8 +298,8 @@ describe("crossesMidnight", () => {
     expect(ladderEnd("21:00")).toBeLessThan(MINUTES_PER_DAY);
   });
 
-  it("is true once the partner alert lands on the next date", () => {
-    // 22:30 texts to 23:10, calls from 23:20, and owes its partner at 00:10.
+  it("is true once the ladder ends on the next date", () => {
+    // 22:30 texts to 23:10, calls from 23:20, and ends at 00:10.
     expect(crossesMidnight("22:30")).toBe(true);
     expect(ladderEnd("22:30")).toBe(MINUTES_PER_DAY + at("00:10"));
   });
@@ -313,32 +310,13 @@ describe("crossesMidnight", () => {
   });
 });
 
-describe("partnerAlertAt", () => {
-  it("holds an afternoon or evening alert until midnight", () => {
-    // 18:00 finishes its calls at 21:10, so the natural text is 21:40. 21:00's is 22:40.
-    expect(partnerAlertAt(ladderEnd("18:00"))).toBe(MINUTES_PER_DAY);
-    expect(partnerAlertAt(ladderEnd("21:00"))).toBe(MINUTES_PER_DAY);
-  });
-
-  it("keeps a ladder that already runs past midnight on that later minute", () => {
-    expect(partnerAlertAt(ladderEnd("22:30"))).toBe(MINUTES_PER_DAY + at("00:10"));
-    expect(partnerAlertAt(ladderEnd("23:30"))).toBe(MINUTES_PER_DAY + at("01:10"));
-  });
-
-  it("leaves a morning ladder that started at midnight on its own clock", () => {
-    // Pushing 02:00 forward would hold it for the *next* midnight.
-    expect(partnerAlertAt(ladderEnd("00:00", 30))).toBe(at("02:00"));
-  });
-});
-
 // How late a snooze may hold a habit. The ceiling exists because a hold the dispatch tick can
-// never clear isn't a delay at all - it cancels the calls and the partner alert and leaves no
+// never clear isn't a delay at all - it cancels the calls and leaves no
 // record of having done so.
 describe("maxSnoozeUntil", () => {
   it("stops before midnight for a ladder that doesn't overhang it", () => {
     // Calls are not placed after midnight unless the ladder overhangs, so 23:00 is the latest
-    // hold that still leaves the three calls inside the evening. The missed-day text itself
-    // goes out at midnight.
+    // hold that still leaves the three calls inside the evening.
     expect(formatHHMM(maxSnoozeUntil("18:00"))).toBe("23:00");
     expect(maxSnoozeUntil("21:00")).toBe(maxSnoozeUntil("18:00"));
   });
