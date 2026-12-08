@@ -620,6 +620,62 @@ function ReflectionModal({
 }
 
 
+// Habits under an open pause, collapsed by default: they are not being asked about, so they
+// stay out of the way until someone wants to resume one.
+function PausedSection({
+  goals,
+  onResume,
+  loading,
+}: {
+  goals: GoalStatus[];
+  onResume: (id: string) => void;
+  loading: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="mt-6">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:text-sky-800 transition-colors"
+      >
+        <span aria-hidden>⏸</span>
+        <span>Paused · {goals.length}</span>
+        <svg
+          className={`w-3 h-3 transition-transform duration-200 ${open ? "" : "-rotate-90"}`}
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          aria-hidden
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 4.5L6 7.5L9 4.5" />
+        </svg>
+      </button>
+      {open && (
+        <ul className="mt-2.5 space-y-2">
+          {goals.map((g) => (
+            <li
+              key={g.id}
+              className="flex items-center gap-3 rounded-2xl border border-sky-100 bg-sky-50/50 px-4 py-3"
+            >
+              <span className="text-xl flex-shrink-0">{g.emoji}</span>
+              <span className="flex-1 min-w-0 truncate text-sm font-medium text-gray-700">{g.name}</span>
+              <button
+                onClick={() => onResume(g.id)}
+                disabled={loading}
+                className="text-xs font-medium text-sky-700 hover:text-sky-900 underline disabled:opacity-50"
+              >
+                resume
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function GoalCard({
   goal,
   onCheckIn,
@@ -629,7 +685,6 @@ function GoalCard({
   onGraduate,
   onSnoozeGraduation,
   onPause,
-  onResume,
   loading,
   dragHandleProps,
 }: {
@@ -641,7 +696,6 @@ function GoalCard({
   onGraduate: (id: string) => void;
   onSnoozeGraduation: (id: string) => void;
   onPause: (id: string) => void;
-  onResume: (id: string) => void;
   loading: boolean;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement> & { ref?: React.Ref<HTMLButtonElement> };
 }) {
@@ -657,7 +711,7 @@ function GoalCard({
   // window is "active" by literal date, so it still shows on the tail of a trip's last week
   // after the trip's own end date has passed.
   const asked = goal.periodTarget > 0 ? goal.periodTarget : goal.targetCount;
-  const onVacationPlan = goal.vacationOverride && !goal.paused;
+  const onVacationPlan = goal.vacationOverride;
 
   return (
     <div
@@ -695,11 +749,6 @@ function GoalCard({
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <StreakBadge streak={goal.streak} />
-            {goal.paused && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
-                ⏸ paused
-              </span>
-            )}
             {onVacationPlan && (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
                 {/* `asked` is the display fallback for a paused week (falls back to the standing
@@ -712,15 +761,7 @@ function GoalCard({
         </div>
 
         <div className="flex-shrink-0">
-          {goal.paused ? (
-            <button
-              onClick={() => onResume(goal.id)}
-              disabled={loading}
-              className="h-12 rounded-full border-2 border-sky-300 px-4 text-sm font-medium text-sky-700 hover:bg-sky-50 transition-colors disabled:opacity-50"
-            >
-              Resume
-            </button>
-          ) : doneCircle ? (
+          {doneCircle ? (
             <div className="flex flex-col items-end gap-2">
               <div className="w-12 h-12 rounded-full bg-green-500 flex items-center justify-center shadow-md">
                 <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
@@ -779,7 +820,7 @@ function GoalCard({
         </div>
       </div>
 
-      {asked > 1 && !goal.paused && (
+      {asked > 1 && (
         <div className="mt-3">
           <div className="flex gap-1">
             {Array.from({ length: asked }).map((_, i) => (
@@ -845,7 +886,7 @@ function GoalCard({
           </>
         ) : (
           <>
-            {goal.type !== "mood" && !goal.paused && (
+            {goal.type !== "mood" && (
               <button
                 onClick={() => onPause(goal.id)}
                 disabled={loading}
@@ -1220,8 +1261,11 @@ export function HomePage({
   // active UI below (ordering, drag-reorder, hide-completed, the all-done celebration) works
   // off `sortedGoals` and never sees them.
   const graduatedGoals = goals.filter((g) => g.graduatedAt);
+  // Paused habits are set aside in their own section for the same reason: nothing about them is
+  // being asked right now, so they shouldn't take space in the list of what is.
+  const pausedGoals = goals.filter((g) => !g.graduatedAt && g.paused);
   const sortedGoals = goals
-    .filter((g) => !g.graduatedAt)
+    .filter((g) => !g.graduatedAt && !g.paused)
     .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -1458,7 +1502,6 @@ export function HomePage({
                     onGraduate={(id) => postGraduation(id, "graduate")}
                     onSnoozeGraduation={(id) => postGraduation(id, "snooze")}
                     onPause={(id) => postPause(id, "pause")}
-                    onResume={(id) => postPause(id, "resume")}
                     loading={loading}
                   />
                 )
@@ -1481,6 +1524,14 @@ export function HomePage({
             </div>
           </SortableContext>
         </DndContext>
+      )}
+
+      {!initialLoad && pausedGoals.length > 0 && (
+        <PausedSection
+          goals={pausedGoals}
+          onResume={(id) => postPause(id, "resume")}
+          loading={loading}
+        />
       )}
 
       {/* Reflection modal */}
