@@ -318,10 +318,8 @@ function TargetTrendChart({
   const path = (pts: [number, number][]) =>
     pts.map(([px, py], i) => `${i === 0 ? "M" : "L"} ${px.toFixed(1)} ${py.toFixed(1)}`).join(" ");
 
-  // The stretch before the first recorded change has no known start date, so it's drawn dashed
-  // and running off the left edge rather than pretending the habit began there.
-  const leadIn = trend.openStart ? points.slice(0, 2) : [];
-  const solid = trend.openStart ? points.slice(1) : points;
+  // The stretch before the first recorded change has no known start date, so it runs off the
+  // left edge rather than pretending the habit began there. It is drawn like any other level.
 
   const ticks = monthTicks(trend).filter(
     (tick, i, all) => i === 0 || x(tick.date) - x(all[i - 1].date) > 24
@@ -375,10 +373,7 @@ function TargetTrendChart({
           </g>
         ))}
 
-        {leadIn.length > 0 && (
-          <path d={path(leadIn)} fill="none" stroke="#d1d5db" strokeWidth={1.5} strokeDasharray="3 3" />
-        )}
-        <path d={path(solid)} fill="none" stroke="#111827" strokeWidth={1.5} strokeLinejoin="round" />
+        <path d={path(points)} fill="none" stroke="#111827" strokeWidth={1.5} strokeLinejoin="round" />
 
         {/* What a vacation week asked instead. Sits on the same axis as the normal line, with a
             dotted drop from it at each end so it reads as a detour from that line, not a second

@@ -228,7 +228,7 @@ Every change to a habit's `frequency`/`targetCount` is appended to `target-histo
 
 Two things it is **not**: nothing reads it to decide what to nudge about (the ladder uses the live target), and a `frequency` change isn't converted — a daily↔weekly reshape ends the streak rather than being rescored, which is what `streakOffset` covers for the one historical reshape.
 
-`lib/target-history.ts` is the pure part: `weeklyEquivalent` puts daily and weekly targets on one per-week axis (6x/week → daily is a step **up**, 6 → 7, which raw `targetCount` would draw as a collapse to 1), and `buildTargetTrend` collapses records into segments, returning `null` when nothing moved. Several edits on one day collapse to the last. A habit predating the feature has no record of what it changed *from*, so the first change writes a `backfilled` record dated when we noticed — which is why the chart draws the run before it as a dashed, open-ended line.
+`lib/target-history.ts` is the pure part: `weeklyEquivalent` puts daily and weekly targets on one per-week axis (6x/week → daily is a step **up**, 6 → 7, which raw `targetCount` would draw as a collapse to 1), and `buildTargetTrend` collapses records into segments, returning `null` when nothing moved. Several edits on one day collapse to the last. A habit predating the feature has no record of what it changed *from*, so the first change writes a `backfilled` record dated when we noticed — which is why the chart's first level runs off the left edge, drawn solid like the rest.
 
 ### Graduation
 
