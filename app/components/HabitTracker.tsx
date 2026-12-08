@@ -514,12 +514,14 @@ function ReflectionModal({
   prompt,
   saving,
   onSubmit,
+  onSkip,
   onDismiss,
 }: {
   goal: GoalStatus;
   prompt: ReflectionPrompt;
   saving: boolean;
   onSubmit: (text: string) => void;
+  onSkip: () => void;
   onDismiss: () => void;
 }) {
   const [text, setText] = useState("");
@@ -528,9 +530,9 @@ function ReflectionModal({
     return () => { document.body.style.overflow = ""; };
   }, []);
 
-  // A required prompt still closes. The sheet never traps anyone, and it never
-  // checks a habit in. Required only means saving takes a sentence, and there
-  // is no one-tap "Not now".
+  // A required prompt can't be closed: it is answered with a sentence, or with "I skipped this
+  // on purpose" for a miss that was deliberate. It never checks a habit in. An optional prompt
+  // closes freely with "Not now".
   const short = text.trim().length < MIN_REFLECTION_CHARS;
   const blocked = prompt.required && short;
   // One reflection answers the whole run, so say so - otherwise the grid filling in several
@@ -540,7 +542,7 @@ function ReflectionModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-      onClick={(e) => e.target === e.currentTarget && onDismiss()}
+      onClick={(e) => e.target === e.currentTarget && !prompt.required && onDismiss()}
     >
       <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl p-6 space-y-4">
         <div className="flex items-start justify-between">
@@ -548,13 +550,15 @@ function ReflectionModal({
             <span className="text-2xl">{goal.emoji}</span>
             <h2 className="text-base font-semibold text-gray-900">{goal.name}</h2>
           </div>
-          <button
-            onClick={onDismiss}
-            aria-label="Close"
-            className="text-gray-400 hover:text-gray-600 transition-colors text-lg leading-none"
-          >
-            ✕
-          </button>
+          {!prompt.required && (
+            <button
+              onClick={onDismiss}
+              aria-label="Close"
+              className="text-gray-400 hover:text-gray-600 transition-colors text-lg leading-none"
+            >
+              ✕
+            </button>
+          )}
         </div>
 
         <p className="text-sm text-gray-700">{reflectionPromptText(prompt)}</p>
@@ -587,11 +591,20 @@ function ReflectionModal({
             Save
           </button>
           {prompt.required ? (
-            blocked && (
-              <p className="text-xs text-gray-400 text-center">
-                A sentence is enough to save this.
-              </p>
-            )
+            <>
+              {blocked && (
+                <p className="text-xs text-gray-400 text-center">
+                  A sentence is enough to save this.
+                </p>
+              )}
+              <button
+                onClick={onSkip}
+                disabled={saving}
+                className="text-xs text-gray-500 hover:text-gray-700 underline transition-colors disabled:opacity-50"
+              >
+                I skipped this on purpose
+              </button>
+            </>
           ) : (
             <button
               onClick={onDismiss}
@@ -1097,10 +1110,10 @@ export function HomePage({
     }
   };
 
-  const handleReflectionSubmit = async (text: string) => {
+  const handleReflectionSubmit = async (text: string, skipped = false) => {
     if (!reflectionTarget || savingReflection) return;
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!skipped && !trimmed) return;
     const goalId = reflectionTarget.id;
     setSavingReflection(true);
     try {
@@ -1109,7 +1122,7 @@ export function HomePage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           goalId,
-          text: trimmed,
+          ...(skipped ? { skipped: true } : { text: trimmed }),
           dates: reflectionTarget.reflection
             ? reflectionSheetDates(reflectionTarget.reflection)
             : [],
@@ -1478,6 +1491,7 @@ export function HomePage({
           prompt={reflectionTarget.reflection}
           saving={savingReflection}
           onSubmit={handleReflectionSubmit}
+          onSkip={() => handleReflectionSubmit("", true)}
           onDismiss={handleReflectionDismiss}
         />
       )}

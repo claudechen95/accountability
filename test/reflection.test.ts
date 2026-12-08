@@ -6,6 +6,8 @@ import {
   getReflectionPrompt,
   getReflectionsForGoal,
   saveReflection,
+  skipReflection,
+  getStreak,
 } from "@/lib/kv";
 import type { Goal } from "@/lib/types";
 import { fakeRedis } from "./redis-fake";
@@ -534,5 +536,32 @@ describe("a saved reflection reaches the history grid", () => {
     const history = (await getGoalHistories(U)).find((h) => h.goal.id === "d")!;
 
     expect(history.reflections[windowStart]).toBe("Wrote this the next morning");
+  });
+});
+
+describe("skipping a reflection on purpose", () => {
+  it("answers a required prompt without text and keeps the streak", async () => {
+    fakeRedis.seed(`${U}:goals`, [daily("d")]);
+    // Four days done, then yesterday missed.
+    seedCheckIns("d", [-5, -4, -3, -2].map((n) => shift("2026-08-26", n)));
+    const prompt = await getReflectionPrompt(daily("d"), U);
+    expect(prompt).toMatchObject({ dates: ["2026-08-25"], required: true });
+    const brokenStreak = await getStreak(daily("d"), U);
+
+    await skipReflection("d", U, ["2026-08-25"]);
+
+    expect(await getReflectionPrompt(daily("d"), U)).toBeNull();
+    const saved = await getReflectionsForGoal("d", ["2026-08-25"], U);
+    expect(saved["2026-08-25"]).toBe("Skipped on purpose.");
+    expect(await getStreak(daily("d"), U)).toBeGreaterThan(brokenStreak);
+  });
+
+  it("leaves a day that already has an answer alone", async () => {
+    fakeRedis.seed(`${U}:goals`, [daily("d")]);
+    seedCheckIns("d", [shift("2026-08-26", -5)]);
+    await saveReflection("d", "Was travelling all week", U, ["2026-08-25"]);
+    await skipReflection("d", U, ["2026-08-25"]);
+    const saved = await getReflectionsForGoal("d", ["2026-08-25"], U);
+    expect(saved["2026-08-25"]).toBe("Was travelling all week");
   });
 });

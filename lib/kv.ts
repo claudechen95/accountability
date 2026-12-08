@@ -1888,12 +1888,12 @@ export async function saveReflection(
   text: string,
   userId?: string,
   aboutDates?: string[]
-): Promise<void> {
+): Promise<string[]> {
   const goals = await getGoals(userId);
   const goal = goals.find((g) => g.id === goalId);
-  if (!goal) return;
+  if (!goal) return [];
   const trimmed = text.trim();
-  if (!trimmed) return;
+  if (!trimmed) return [];
   // Days the open sheet named win. They are not re-derived, so a sheet whose question has
   // moved on cannot file its old text onto the new day. An empty list derives, which is how
   // a weekly sheet with no day, and a caller that did not send days, still land somewhere.
@@ -1902,10 +1902,10 @@ export async function saveReflection(
     requested && requested.length > 0
       ? Array.from(new Set(requested)).slice(0, 14)
       : await reflectionDateKeys(goal, userId);
-  if (dates.length === 0) return;
+  if (dates.length === 0) return [];
   const existing = await getReflectionsForGoal(goal.id, dates, userId);
   const open = dates.filter((date) => !existing[date]);
-  if (open.length === 0) return;
+  if (open.length === 0) return [];
   const value = { text: trimmed, savedAt: Date.now() };
   await Promise.all(
     open.map(async (date) => {
@@ -1914,6 +1914,31 @@ export async function saveReflection(
       invalidate(key);
     })
   );
+  return open;
+}
+
+export const SKIPPED_ON_PURPOSE = "Skipped on purpose.";
+
+/**
+ * "I skipped this on purpose": the other way to answer a required reflection prompt. The days
+ * are filed as answered (so nothing asks again and the grid rings them) and excused, so a
+ * deliberate miss neither breaks the streak nor counts against the habit. Days that already
+ * carry a reflection are left exactly as they were.
+ */
+export async function skipReflection(
+  goalId: string,
+  userId?: string,
+  aboutDates?: string[]
+): Promise<void> {
+  const written = await saveReflection(goalId, SKIPPED_ON_PURPOSE, userId, aboutDates);
+  if (written.length === 0) return;
+  const key = k(userId, "settings:vacation");
+  const stored = (await kv.get<VacationWindow[]>(key)) ?? [];
+  for (const date of written) {
+    stored.push({ startDate: date, endDate: date, goalIds: [goalId], pause: true });
+  }
+  await kv.set(key, stored);
+  invalidate(key);
 }
 
 // --- Weekly Notes ---
