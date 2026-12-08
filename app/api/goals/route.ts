@@ -10,6 +10,8 @@ import {
   graduateGoal,
   ungraduateGoal,
   snoozeGraduation,
+  pauseGoal,
+  resumeGoal,
 } from "@/lib/kv";
 
 async function GETHandler(req: Request) {
@@ -52,7 +54,14 @@ async function POSTHandler(req: Request) {
 async function PATCHHandler(req: Request) {
   try {
     const user = resolveUser(new URL(req.url).searchParams.get("user"));
-    const { orderedIds, goalId, graduation } = await req.json();
+    const { orderedIds, goalId, graduation, pause } = await req.json();
+
+    if (goalId && pause) {
+      if (pause === "pause") await pauseGoal(goalId, user);
+      else if (pause === "resume") await resumeGoal(goalId, user);
+      else return NextResponse.json({ error: "Unknown pause action" }, { status: 400 });
+      return NextResponse.json({ ok: true });
+    }
 
     // Graduation actions: graduate | ungraduate | snooze, all keyed on a single goal.
     if (goalId && graduation) {

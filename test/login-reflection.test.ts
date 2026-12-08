@@ -25,6 +25,7 @@ function goal(partial: Partial<GoalStatus> & Pick<GoalStatus, "id">): GoalStatus
     periodTarget: 1,
     periodFrequency: partial.frequency ?? "daily",
     vacationOverride: false,
+    paused: false,
     streak: 0,
     reflection: null,
     canGraduate: false,

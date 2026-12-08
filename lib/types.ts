@@ -124,6 +124,8 @@ export interface GoalStatus extends NudgeCandidate {
   // window is "active" by literal date, so it still holds for the tail of a trip's last week
   // after the trip's own end date has passed.
   vacationOverride: boolean;
+  // The habit is under an open pause from its card: not asked about, not scored, until resumed.
+  paused: boolean;
   streak: number;
   reflection: ReflectionPrompt | null;
   // The run is long enough to offer graduation and the user hasn't waved the offer off yet.

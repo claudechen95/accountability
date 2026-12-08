@@ -615,6 +615,8 @@ function GoalCard({
   onDelete,
   onGraduate,
   onSnoozeGraduation,
+  onPause,
+  onResume,
   loading,
   dragHandleProps,
 }: {
@@ -625,6 +627,8 @@ function GoalCard({
   onDelete: (id: string) => void;
   onGraduate: (id: string) => void;
   onSnoozeGraduation: (id: string) => void;
+  onPause: (id: string) => void;
+  onResume: (id: string) => void;
   loading: boolean;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement> & { ref?: React.Ref<HTMLButtonElement> };
 }) {
@@ -640,7 +644,7 @@ function GoalCard({
   // window is "active" by literal date, so it still shows on the tail of a trip's last week
   // after the trip's own end date has passed.
   const asked = goal.periodTarget > 0 ? goal.periodTarget : goal.targetCount;
-  const onVacationPlan = goal.vacationOverride;
+  const onVacationPlan = goal.vacationOverride && !goal.paused;
 
   return (
     <div
@@ -678,6 +682,11 @@ function GoalCard({
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <StreakBadge streak={goal.streak} />
+            {goal.paused && (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
+                ⏸ paused
+              </span>
+            )}
             {onVacationPlan && (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
                 {/* `asked` is the display fallback for a paused week (falls back to the standing
@@ -690,7 +699,15 @@ function GoalCard({
         </div>
 
         <div className="flex-shrink-0">
-          {doneCircle ? (
+          {goal.paused ? (
+            <button
+              onClick={() => onResume(goal.id)}
+              disabled={loading}
+              className="h-12 rounded-full border-2 border-sky-300 px-4 text-sm font-medium text-sky-700 hover:bg-sky-50 transition-colors disabled:opacity-50"
+            >
+              Resume
+            </button>
+          ) : doneCircle ? (
             <div className="flex flex-col items-end gap-2">
               <div className="w-12 h-12 rounded-full bg-green-500 flex items-center justify-center shadow-md">
                 <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
@@ -749,7 +766,7 @@ function GoalCard({
         </div>
       </div>
 
-      {asked > 1 && (
+      {asked > 1 && !goal.paused && (
         <div className="mt-3">
           <div className="flex gap-1">
             {Array.from({ length: asked }).map((_, i) => (
@@ -815,6 +832,15 @@ function GoalCard({
           </>
         ) : (
           <>
+            {goal.type !== "mood" && !goal.paused && (
+              <button
+                onClick={() => onPause(goal.id)}
+                disabled={loading}
+                className="text-xs text-gray-400 hover:text-gray-600 underline disabled:opacity-50"
+              >
+                pause
+              </button>
+            )}
             <button
               onClick={() => onEdit(goal.id)}
               className="text-xs text-gray-400 hover:text-gray-600 underline"
@@ -1226,6 +1252,23 @@ export function HomePage({
     }
   };
 
+  const postPause = async (goalId: string, pause: "pause" | "resume") => {
+    setLoading(true);
+    try {
+      const res = await timedFetch(`/api/goals${q}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goalId, pause }),
+      });
+      if (!res.ok) throw new Error("Pause update failed");
+      await fetchGoals();
+    } catch {
+      setError("Couldn't update that habit. Try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const updatedLabel = new Date(versionData.updatedAt + "T12:00:00").toLocaleDateString("en-US", {
     month: "short", day: "numeric",
   });
@@ -1401,6 +1444,8 @@ export function HomePage({
                     onDelete={handleDeleteHabit}
                     onGraduate={(id) => postGraduation(id, "graduate")}
                     onSnoozeGraduation={(id) => postGraduation(id, "snooze")}
+                    onPause={(id) => postPause(id, "pause")}
+                    onResume={(id) => postPause(id, "resume")}
                     loading={loading}
                   />
                 )

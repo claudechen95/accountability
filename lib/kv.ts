@@ -111,7 +111,15 @@ export interface VacationWindow {
   // which is why every reader falls back to `goalIds` rather than treating a missing plan as
   // "nothing was paused".
   plan?: VacationWeekPlan[];
+  // An open-ended pause of the single habit in `goalIds`, made from its card rather than planned
+  // as a trip. It is stored beside the trips so every scoring path (grid, streak walks, nudges,
+  // reflection prompts) treats it as a vacation of that habit with no plan, which is excused.
+  // Everything that manages *trips* must skip these.
+  pause?: boolean;
 }
+
+// An open pause has no end date; this sorts after every real one.
+const PAUSE_OPEN_END = "9999-12-31";
 
 // Every save of a plan, appended rather than overwritten. `settings:vacation` only ever holds
 // the live window - scheduling fresh "always replaces any window that hasn't fully ended yet" -
@@ -276,21 +284,23 @@ async function perWeekStanding(
 async function getVacationWindows(userId?: string): Promise<VacationWindow[]> {
   const key = k(userId, "settings:vacation");
   const stored = await cached(key, () => kv.get<VacationWindow[]>(key));
-  return stored ?? [];
+  // Pauses go first: the resolvers return at the first window that names a habit, and a habit
+  // paused outright must not be overruled by a trip plan that keeps it running.
+  return [...(stored ?? [])].sort((a, b) => Number(!!b.pause) - Number(!!a.pause));
 }
 
 // `date` defaults to today; the nudge dispatch passes an explicit one so a ladder still running
 // after midnight is judged against the vacation state of the day it started on.
 export async function getActiveVacation(userId?: string, date?: string): Promise<VacationWindow | null> {
   const on = date ?? getTodayDate();
-  const windows = await getVacationWindows(userId);
+  const windows = (await getVacationWindows(userId)).filter((w) => !w.pause);
   return windows.find((w) => w.startDate <= on && on <= w.endDate) ?? null;
 }
 
 // A window scheduled to start later — not yet in effect, so it doesn't pause anything yet.
 export async function getUpcomingVacation(userId?: string): Promise<VacationWindow | null> {
   const today = getTodayDate();
-  const windows = await getVacationWindows(userId);
+  const windows = (await getVacationWindows(userId)).filter((w) => !w.pause);
   return windows.filter((w) => w.startDate > today).sort((a, b) => a.startDate.localeCompare(b.startDate))[0] ?? null;
 }
 
@@ -311,7 +321,7 @@ export async function startVacation(
   const windows = await getVacationWindows(userId);
   // Scheduling fresh always replaces any window that hasn't fully ended yet (active or
   // upcoming) — keep only windows that already ended.
-  const past = windows.filter((w) => w.endDate < today);
+  const past = windows.filter((w) => w.pause || w.endDate < today);
   const goalIds = Array.from(
     new Set(
       plan.flatMap((week) =>
@@ -332,7 +342,7 @@ export async function startVacation(
 export async function endVacationNow(userId?: string): Promise<void> {
   const today = getTodayDate();
   const windows = await getVacationWindows(userId);
-  const idx = windows.findIndex((w) => w.startDate <= today && today <= w.endDate);
+  const idx = windows.findIndex((w) => !w.pause && w.startDate <= today && today <= w.endDate);
   if (idx !== -1) {
     // Days already spent on vacation stay tagged vacation; today onward behaves normally again.
     windows[idx] = { ...windows[idx], endDate: addDaysToDateStr(today, -1) };
@@ -340,12 +350,51 @@ export async function endVacationNow(userId?: string): Promise<void> {
     invalidate(k(userId, "settings:vacation"));
     return;
   }
-  const upcomingIdx = windows.findIndex((w) => w.startDate > today);
+  const upcomingIdx = windows.findIndex((w) => !w.pause && w.startDate > today);
   if (upcomingIdx !== -1) {
     windows.splice(upcomingIdx, 1);
     await kv.set(k(userId, "settings:vacation"), windows);
     invalidate(k(userId, "settings:vacation"));
   }
+}
+
+/** Whether this habit is under an open pause on this day. */
+function isPausedOn(goalId: string, dateStr: string, windows: VacationWindow[]): boolean {
+  return windows.some(
+    (w) => w.pause && w.goalIds.includes(goalId) && w.startDate <= dateStr && dateStr <= w.endDate
+  );
+}
+
+/**
+ * Pause one habit from today until it is resumed. A paused day is excused like a vacation day:
+ * no nudges, no reflection prompt, and neither counted nor broken by a streak walk. Pausing an
+ * already-paused habit changes nothing.
+ */
+export async function pauseGoal(goalId: string, userId?: string): Promise<void> {
+  const today = getTodayDate();
+  const key = k(userId, "settings:vacation");
+  const stored = (await kv.get<VacationWindow[]>(key)) ?? [];
+  if (isPausedOn(goalId, today, stored)) return;
+  stored.push({ startDate: today, endDate: PAUSE_OPEN_END, goalIds: [goalId], pause: true });
+  await kv.set(key, stored);
+  invalidate(key);
+}
+
+/**
+ * End a habit's open pause. Days already spent paused stay excused (the pause is trimmed to
+ * yesterday); a pause begun today and undone today leaves no trace.
+ */
+export async function resumeGoal(goalId: string, userId?: string): Promise<void> {
+  const yesterday = addDaysToDateStr(getTodayDate(), -1);
+  const key = k(userId, "settings:vacation");
+  const stored = (await kv.get<VacationWindow[]>(key)) ?? [];
+  const next = stored
+    .map((w) =>
+      w.pause && w.goalIds.includes(goalId) && w.endDate === PAUSE_OPEN_END ? { ...w, endDate: yesterday } : w
+    )
+    .filter((w) => w.startDate <= w.endDate);
+  await kv.set(key, next);
+  invalidate(key);
 }
 
 // --- Escalating text nudges ---
@@ -853,6 +902,7 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
           periodTarget: goal.targetCount,
           periodFrequency: goal.frequency,
           vacationOverride: false,
+          paused: false,
           isDone: true,
           streak: goal.graduatedRun ?? 0,
           todayCount: 0,
@@ -887,6 +937,7 @@ export async function getGoalStatuses(userId?: string): Promise<GoalStatus[]> {
         periodTarget,
         periodFrequency,
         vacationOverride: isVacationPlanned(goal.id, todayStr, windows, goal.frequency),
+        paused: isPausedOn(goal.id, todayStr, windows),
         isDone: periodTarget > 0 && completed >= periodTarget,
         streak,
         todayCount,

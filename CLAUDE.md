@@ -240,6 +240,11 @@ Graduating **stops tracking entirely**: no check-ins (`addCheckIn` throws `Gradu
 
 **In the history tab a graduated card is frozen, not rolling forward.** `goalHistoryLabels` ends its 91-day window at `graduatedAt`, and the target chart gets the same end date, so the card reads as the run that earned it. This follows from nothing being recordable after graduation: with a rolling window every post-graduation cell is one that can never be filled, so a habit graduated more than 91 days ago renders as a blank grid. The card also demotes into a collapsible "🏆 Graduated · N" section at the bottom (`GraduatedSection`), collapsed by default where the shelf is open. Its backfill handler is withheld (a tap that can only return 409) and its streak pill reads "final run".
 
+### Pausing one habit
+
+A habit's card has **pause** / **Resume** (`PATCH /api/goals` with `{ goalId, pause: "pause" | "resume" }`). A pause is open-ended and is stored as a `pause: true` window inside `settings:vacation`, one habit in `goalIds`, no plan, ending at a far-future sentinel. Storing it there is what makes every scoring path (grid, both streak walks, nudges, reflection prompts) excuse it with no second code path, and costs no extra Redis read.
+⚠️ **Everything that manages *trips* must skip `pause` windows** - the banners, `startVacation` (which must keep them when it replaces a trip) and `endVacationNow`. `getVacationWindows` returns pauses first so a trip plan that keeps the habit running can't overrule the pause. Resuming trims the pause to yesterday, so past paused days stay excused; one begun and undone the same day is removed. `GoalStatus.paused` drives the card.
+
 ### Vacation mode
 
 Per-user, per-habit, **per-week plan**: `VacationWindow { startDate, endDate, goalIds, plan }` at `settings:vacation`.
