@@ -1112,11 +1112,20 @@ export async function undoCheckIn(goalId: string, userId?: string): Promise<{ co
 }
 
 // --- History ---
+/** One day of a habit's history grid. `paused` is a single-habit pause, drawn apart from a trip. */
+export interface HistoryCell {
+  period: string;
+  count: number;
+  done: boolean;
+  vacation: boolean;
+  paused: boolean;
+}
+
 export async function getHistory(
   goal: Goal,
   periods: number,
   userId?: string
-): Promise<{ period: string; count: number; done: boolean; vacation: boolean }[]> {
+): Promise<HistoryCell[]> {
   return span("history.grid", () => buildHistory(goal, periods, userId));
 }
 
@@ -1159,7 +1168,7 @@ async function buildHistory(
   goal: Goal,
   periods: number,
   userId?: string
-): Promise<{ period: string; count: number; done: boolean; vacation: boolean }[]> {
+): Promise<HistoryCell[]> {
   const labels = goalHistoryLabels(goal, periods);
 
   // Each day is judged against the target that was in effect *that* day, same as the streak
@@ -1176,7 +1185,21 @@ async function buildHistory(
     // `excused` is the scoring question (a day the plan asked nothing of); `vacation` is the
     // drawing question (a trip covers the day, even for a habit kept running at a reduced target).
     const excused = isVacationDay(period, vacationWindows, goal.id);
-    const vacation = excused || inVacationWindow(period, vacationWindows, goal.id);
+    const covered = excused || inVacationWindow(period, vacationWindows, goal.id);
+    // A pause is stored as a vacation window so every scoring path excuses it, but it is not a
+    // trip: it is drawn and named separately, and a trip covering the same day wins.
+    const pausedDay = vacationWindows.some(
+      (w) => w.pause && period >= w.startDate && period <= w.endDate && w.goalIds.includes(goal.id)
+    );
+    const tripDay = vacationWindows.some(
+      (w) =>
+        !w.pause &&
+        period >= w.startDate &&
+        period <= w.endDate &&
+        (!!w.plan?.find((pl) => pl.week === weekKeyForDate(period))?.goals[goal.id] || w.goalIds.includes(goal.id))
+    );
+    const vacation = covered && !(pausedDay && !tripDay);
+    const paused = pausedDay && !tripDay;
     // An excused day can't be *scored* done, but a check-in made anyway is still a check-in, and
     // the grid draws it as both. A weekly habit's week can also be planned at 0 while the days
     // outside the window are ordinary.
@@ -1185,7 +1208,7 @@ async function buildHistory(
       : target.frequency === "daily"
       ? target.targetCount > 0 && count >= target.targetCount
       : count >= 1;
-    return { period, count, done, vacation };
+    return { period, count, done, vacation, paused };
   });
 }
 

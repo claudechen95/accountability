@@ -81,6 +81,14 @@ describe("history backfill", () => {
     expect(await cell()).toMatchObject({ count: 1 });
   });
 
+  it("draws a single-habit pause as paused, not as a trip, and still excuses the day", async () => {
+    fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 3 })]);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      { startDate: DAY, endDate: DAY, goalIds: ["g"], pause: true },
+    ]);
+    expect(await cell()).toMatchObject({ count: 0, done: false, vacation: false, paused: true });
+  });
+
   it("scores the day against the target it had, not today's", async () => {
     fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 6 })]);
     // Seeded newest-first, the order the fake's lists hold; production `rpush`es oldest-first.

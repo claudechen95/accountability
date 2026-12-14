@@ -19,6 +19,7 @@ interface HistoryEntry {
   count: number;
   done: boolean;
   vacation: boolean;
+  paused?: boolean;
 }
 
 interface GoalHistory {
@@ -200,10 +201,14 @@ function DailyGrid({
                   ? "bg-gray-100"
                   : entry.done && entry.vacation
                   ? VACATION_DONE
+                  : entry.done && entry.paused
+                  ? PAUSED_DONE
                   : entry.done
                   ? "bg-green-500"
                   : entry.vacation
                   ? "bg-sky-200"
+                  : entry.paused
+                  ? "bg-slate-300"
                   : "bg-gray-200";
                 // Fill carries the outcome and the ring carries "there's a reflection here", so
                 // neither can hide the other - an amber fill on a missed day used to mean the
@@ -216,14 +221,20 @@ function DailyGrid({
                   ? ""
                   : entry.done && entry.vacation
                   ? ` · ✓ · 🌴 vacation`
+                  : entry.done && entry.paused
+                  ? ` · ✓ · ⏸️ paused`
                   : frequency === "weekly"
                   ? entry.vacation
                     ? ` · 🌴 vacation`
+                    : entry.paused
+                    ? ` · ⏸️ paused`
                     : ""
                   : entry.done
                   ? ` · ✓`
                   : entry.vacation
                   ? ` · 🌴 vacation`
+                  : entry.paused
+                  ? ` · ⏸️ paused`
                   : isToday
                   ? ""
                   : ` · ✗ missed`;
@@ -255,6 +266,8 @@ function DailyGrid({
         <span>reflected</span>
         <div className="w-3 h-3 rounded-sm bg-sky-200" />
         <span>vacation</span>
+        <div className="w-3 h-3 rounded-sm bg-slate-300" />
+        <span>paused</span>
         <div className="w-3 h-3 rounded-sm bg-green-500" />
         <span>done</span>
         <div className={`w-3 h-3 rounded-sm ${VACATION_DONE}`} />
@@ -269,6 +282,7 @@ function DailyGrid({
 // visible next to the grid of whether they actually did it. Purely a record: the grid above it
 // still scores every past day against the habit's current target.
 // Green and sky split on the diagonal: done *and* on vacation.
+const PAUSED_DONE = "bg-[linear-gradient(135deg,#22c55e_50%,#cbd5e1_50%)]";
 const VACATION_DONE = "bg-[linear-gradient(135deg,#22c55e_50%,#bae6fd_50%)]";
 const CHART = { width: 300, height: 84, padLeft: 46, padRight: 6, padTop: 10, padBottom: 18 };
 const UP = "#22c55e";   // green-500, same green the grid uses for a completed day
