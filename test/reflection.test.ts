@@ -103,7 +103,7 @@ describe("getReflectionPrompt - daily goals", () => {
   it("never asks about a vacation day, but still asks about the misses around it", async () => {
     seedCheckIns("d", [shift(TODAY, -10)]);
     fakeRedis.seed(`${U}:settings:vacation`, [
-      { startDate: "2026-08-20", endDate: "2026-08-26", goalIds: ["d"] },
+      { startDate: "2026-08-20", endDate: "2026-08-25", goalIds: ["d"] },
     ]);
     expect(await getReflectionPrompt(daily("d"), U)).toMatchObject({
       dates: ["2026-08-17", "2026-08-18", "2026-08-19"],
@@ -463,16 +463,12 @@ describe("getReflectionPrompt - weekly goals", () => {
     expect(await getReflectionPrompt(weekly("w", 5), U)).toBeNull();
   });
 
-  it("still reports a genuinely missed previous week when only the current week is paused", async () => {
-    // The pause says nothing about last week, which really did close at 0 of 3.
+  it("does not report last week's miss while the current week is paused", async () => {
     seedCheckIns("w", [shift("2026-08-26", -30)]);
     fakeRedis.seed(`${U}:settings:vacation`, [
       { startDate: MONDAY, endDate: weekDay(6), goalIds: ["w"] },
     ]);
-    expect(await getReflectionPrompt(weekly("w", 3), U)).toMatchObject({
-      reason: "week-missed",
-      required: true,
-    });
+    expect(await getReflectionPrompt(weekly("w", 3), U)).toBeNull();
   });
 });
 
@@ -563,5 +559,41 @@ describe("skipping a reflection on purpose", () => {
     await skipReflection("d", U, ["2026-08-25"]);
     const saved = await getReflectionsForGoal("d", ["2026-08-25"], U);
     expect(saved["2026-08-25"]).toBe("Was travelling all week");
+  });
+});
+
+describe("a habit whose target is currently 0 is asked nothing", () => {
+  const TODAY = "2026-08-26";
+  /** This week (W35) planned off, on a trip that starts today. */
+  const offFromToday = (goalId: string) =>
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      {
+        startDate: TODAY,
+        endDate: weekDay(6),
+        goalIds: [goalId],
+        plan: [{ week: "2026-W35", goals: { [goalId]: { targetCount: 0 } } }],
+      },
+    ]);
+
+  it("does not ask a daily habit about days before the trip", async () => {
+    seedCheckIns("salad", [shift(TODAY, -3)]);
+    expect(await getReflectionPrompt(daily("salad"), U)).not.toBeNull();
+    offFromToday("salad");
+    expect(await getReflectionPrompt(daily("salad"), U)).toBeNull();
+  });
+
+  it("does not ask a weekly habit about last week", async () => {
+    seedCheckIns("piano", [lastWeekDay(0)]);
+    expect(await getReflectionPrompt(weekly("piano", 3), U)).not.toBeNull();
+    offFromToday("piano");
+    expect(await getReflectionPrompt(weekly("piano", 3), U)).toBeNull();
+  });
+
+  it("does not ask a paused habit about days before the pause", async () => {
+    seedCheckIns("salad", [shift(TODAY, -3)]);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      { startDate: TODAY, endDate: "9999-12-31", goalIds: ["salad"], pause: true },
+    ]);
+    expect(await getReflectionPrompt(daily("salad"), U)).toBeNull();
   });
 });

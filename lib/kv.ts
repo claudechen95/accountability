@@ -1179,6 +1179,9 @@ async function buildHistory(
     getVacationWindows(userId),
     getTargetHistory(goal.id, userId),
   ]);
+  // A day skipped on purpose is excused by the same kind of window as a pause, and its
+  // reflection is what tells them apart: a paused day is never asked about, so it has none.
+  const reflections = await getReflectionsForGoal(goal.id, labels, userId);
   return labels.map((period) => {
     const count = counts.get(period) ?? 0;
     const target = targetOn(goal, changes, period, vacationWindows);
@@ -1188,6 +1191,7 @@ async function buildHistory(
     const covered = excused || inVacationWindow(period, vacationWindows, goal.id);
     // A pause is stored as a vacation window so every scoring path excuses it, but it is not a
     // trip: it is drawn and named separately, and a trip covering the same day wins.
+    const skipped = reflections[period] === SKIPPED_ON_PURPOSE;
     const pausedDay = vacationWindows.some(
       (w) => w.pause && period >= w.startDate && period <= w.endDate && w.goalIds.includes(goal.id)
     );
@@ -1199,7 +1203,7 @@ async function buildHistory(
         (!!w.plan?.find((pl) => pl.week === weekKeyForDate(period))?.goals[goal.id] || w.goalIds.includes(goal.id))
     );
     const vacation = covered && !(pausedDay && !tripDay);
-    const paused = pausedDay && !tripDay;
+    const paused = pausedDay && !tripDay && !skipped;
     // An excused day can't be *scored* done, but a check-in made anyway is still a check-in, and
     // the grid draws it as both. A weekly habit's week can also be planned at 0 while the days
     // outside the window are ordinary.
@@ -1235,14 +1239,16 @@ export function vacationTargetSpans(
   windows: VacationWindow[]
 ): VacationTargetSpan[] {
   const spans: VacationTargetSpan[] = [];
-  for (const w of windows) {
+  // A pause or a skipped day is not a trip, so neither belongs on the vacation line.
+  const trips = windows.filter((w) => !w.pause);
+  for (const w of trips) {
     // Plans are decided whole weeks at a time, so walk Monday to Sunday: the tail of a trip's
     // last week is governed by its plan even past the window's own endDate.
     const from = addDaysToDateStr(w.startDate, -((dayOfWeek(w.startDate) + 6) % 7));
     const to = addDaysToDateStr(w.endDate, (7 - dayOfWeek(w.endDate)) % 7);
     for (let day = from; day <= to; day = addDaysToDateStr(day, 1)) {
-      if (!vacationPlanFor(goal.id, day, windows, goal.frequency)) continue;
-      const spec = targetOn(goal, changes, day, windows);
+      if (!vacationPlanFor(goal.id, day, trips, goal.frequency)) continue;
+      const spec = targetOn(goal, changes, day, trips);
       if (sameTarget(spec, targetAsOf(changes, day, goal))) continue;
       const last = spans[spans.length - 1];
       if (last && sameTarget(last, spec) && addDaysToDateStr(last.end, 1) === day) last.end = day;
@@ -1274,6 +1280,10 @@ export async function getGoalHistories(userId?: string): Promise<GoalHistory[]> 
   await Promise.all([
     primeTargetHistories(goals, userId),
     ...goals.map((g) => readCheckins(g.id, goalHistoryLabels(g, HISTORY_PERIODS), userId)),
+    // Wide enough for both the grid and the written-day re-keying below, in one read per goal.
+    ...goals.map((g) =>
+      readReflections(g.id, historyLabels(HISTORY_PERIODS + REFLECTION_LOOKBACK_DAYS, g.graduatedAt), userId)
+    ),
   ]);
 
   const windows = await getVacationWindows(userId);
@@ -1713,6 +1723,10 @@ function weeklyTargetFor(
  *     that first check-in. Without it, a week that quietly ends short would never be reflected
  *     on at all, since the knife's-edge day may never arrive.
  *
+ * Nothing is asked while today's target is 0, whatever happened before. The miss is not
+ * filed as answered, so a daily one still inside the lookback is raised once the habit is
+ * asking for something again.
+ *
  * Vacation-paused days are neither available nor expected: they're dropped from the days
  * remaining, and the target is prorated down so a partly-paused week can't be "missed" for
  * days the user was never asked to show up on.
@@ -1745,6 +1759,12 @@ export async function getReflectionPrompt(goal: Goal, userId?: string): Promise<
   const vacationWindows = await getVacationWindows(userId);
   const paused = (date: string) => isVacationDay(date, vacationWindows, goal.id);
 
+  // A habit asking nothing right now (planned off, or paused) raises nothing, not even an
+  // earlier miss.
+  const changes = await getTargetHistory(goal.id, userId);
+  const today = getTodayDate();
+  if (targetOn(goal, changes, today, vacationWindows).targetCount === 0) return null;
+
   if (goal.frequency === "daily") {
     const dates = await getUnreflectedMissedDays(goal, userId);
     if (dates.length === 0) return null;
@@ -1755,9 +1775,7 @@ export async function getReflectionPrompt(goal: Goal, userId?: string): Promise<
     return { reason: "missed-day", dates, required };
   }
 
-  const today = getTodayDate();
   const weekDates = getWeekDatesForDate(today);
-  const changes = await getTargetHistory(goal.id, userId);
   const completed = await getWeeklyDaysCompleted(goal.id, weekDates, userId);
   const target = Math.min(weeklyTargetFor(goal, changes, weekDates, vacationWindows), weekDates.filter((d) => !paused(d)).length);
   const daysLeft = weekDates.filter((d) => d >= today && !paused(d)).length;

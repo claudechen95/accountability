@@ -89,6 +89,15 @@ describe("history backfill", () => {
     expect(await cell()).toMatchObject({ count: 0, done: false, vacation: false, paused: true });
   });
 
+  it("draws a day skipped on purpose as a plain miss, not as a pause", async () => {
+    fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 3 })]);
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      { startDate: DAY, endDate: DAY, goalIds: ["g"], pause: true },
+    ]);
+    fakeRedis.seed(`${U}:reflection:g:${DAY}`, { text: "Skipped on purpose.", savedAt: 1 });
+    expect(await cell()).toMatchObject({ done: false, vacation: false, paused: false });
+  });
+
   it("scores the day against the target it had, not today's", async () => {
     fakeRedis.seed(`${U}:goals`, [goal({ targetCount: 6 })]);
     // Seeded newest-first, the order the fake's lists hold; production `rpush`es oldest-first.
