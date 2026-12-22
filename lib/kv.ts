@@ -1241,19 +1241,22 @@ export function vacationTargetSpans(
   const spans: VacationTargetSpan[] = [];
   // A pause or a skipped day is not a trip, so neither belongs on the vacation line.
   const trips = windows.filter((w) => !w.pause);
+  // Plans are decided whole weeks at a time, so walk Monday to Sunday: the tail of a trip's
+  // last week is governed by its plan even past the window's own endDate. A set, because two
+  // trips in one week would otherwise report that week twice.
+  const days = new Set<string>();
   for (const w of trips) {
-    // Plans are decided whole weeks at a time, so walk Monday to Sunday: the tail of a trip's
-    // last week is governed by its plan even past the window's own endDate.
     const from = addDaysToDateStr(w.startDate, -((dayOfWeek(w.startDate) + 6) % 7));
     const to = addDaysToDateStr(w.endDate, (7 - dayOfWeek(w.endDate)) % 7);
-    for (let day = from; day <= to; day = addDaysToDateStr(day, 1)) {
-      if (!vacationPlanFor(goal.id, day, trips, goal.frequency)) continue;
-      const spec = targetOn(goal, changes, day, trips);
-      if (sameTarget(spec, targetAsOf(changes, day, goal))) continue;
-      const last = spans[spans.length - 1];
-      if (last && sameTarget(last, spec) && addDaysToDateStr(last.end, 1) === day) last.end = day;
-      else spans.push({ start: day, end: day, ...spec });
-    }
+    for (let day = from; day <= to; day = addDaysToDateStr(day, 1)) days.add(day);
+  }
+  for (const day of Array.from(days).sort()) {
+    if (!vacationPlanFor(goal.id, day, trips, goal.frequency)) continue;
+    const spec = targetOn(goal, changes, day, trips);
+    if (sameTarget(spec, targetAsOf(changes, day, goal))) continue;
+    const last = spans[spans.length - 1];
+    if (last && sameTarget(last, spec) && addDaysToDateStr(last.end, 1) === day) last.end = day;
+    else spans.push({ start: day, end: day, ...spec });
   }
   return spans;
 }

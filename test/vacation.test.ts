@@ -664,3 +664,32 @@ describe("vacation targets in the history payload", () => {
     ]);
   });
 });
+
+describe("pauses on the target chart", () => {
+  it("draws neither a skipped day nor a paused habit on the vacation line", async () => {
+    setGoals(goal({ id: "piano" }), goal({ id: "gym" }));
+    fakeRedis.seed(`${U}:settings:vacation`, [
+      { startDate: "2026-08-23", endDate: "2026-08-23", goalIds: ["piano"], pause: true },
+      { startDate: "2026-08-10", endDate: "9999-12-31", goalIds: ["gym"], pause: true },
+    ]);
+    const histories = await getGoalHistories(U);
+    expect(histories.map((h) => h.vacationTargets)).toEqual([[], []]);
+  });
+});
+
+describe("two trips in the same week", () => {
+  it("reports that week once on the target chart", async () => {
+    setGoals(goal({ id: "piano" }));
+    const trip = (startDate: string, endDate: string) => ({
+      startDate,
+      endDate,
+      goalIds: ["piano"],
+      plan: [{ week: "2026-W34", goals: { piano: { targetCount: 0 } } }],
+    });
+    fakeRedis.seed(`${U}:settings:vacation`, [trip("2026-08-17", "2026-08-18"), trip("2026-08-20", "2026-08-21")]);
+    const [piano] = await getGoalHistories(U);
+    expect(piano.vacationTargets).toEqual([
+      { start: "2026-08-17", end: "2026-08-23", frequency: "weekly", targetCount: 0 },
+    ]);
+  });
+});

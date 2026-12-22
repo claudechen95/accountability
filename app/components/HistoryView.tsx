@@ -259,19 +259,31 @@ function DailyGrid({
           );
         })}
       </div>
-      <div className="flex items-center gap-2 mt-2 text-[10px] text-gray-400">
-        <div className="w-3 h-3 rounded-sm bg-gray-200" />
-        <span>missed</span>
-        <div className="w-3 h-3 rounded-sm bg-gray-200 ring-1 ring-inset ring-amber-500" />
-        <span>reflected</span>
-        <div className="w-3 h-3 rounded-sm bg-sky-200" />
-        <span>vacation</span>
-        <div className="w-3 h-3 rounded-sm bg-slate-300" />
-        <span>paused</span>
-        <div className="w-3 h-3 rounded-sm bg-green-500" />
-        <span>done</span>
-        <div className={`w-3 h-3 rounded-sm ${VACATION_DONE}`} />
-        <span>done on vacation</span>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-2 text-[10px] text-gray-400">
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className="w-3 h-3 shrink-0 rounded-sm bg-gray-200" />
+          missed
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className="w-3 h-3 shrink-0 rounded-sm bg-gray-200 ring-1 ring-inset ring-amber-500" />
+          reflected
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className="w-3 h-3 shrink-0 rounded-sm bg-sky-200" />
+          vacation
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className="w-3 h-3 shrink-0 rounded-sm bg-slate-300" />
+          paused
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className="w-3 h-3 shrink-0 rounded-sm bg-green-500" />
+          done
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <span className={`w-3 h-3 shrink-0 rounded-sm ${VACATION_DONE}`} />
+          done on vacation
+        </span>
       </div>
     </div>
   );
