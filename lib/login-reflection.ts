@@ -24,6 +24,18 @@ export function sameReflectionPrompt(
   return false;
 }
 
+/** What has to be typed to excuse a missed day. */
+export const SKIP_PHRASE = "I skipped on purpose";
+
+/**
+ * Whether the typed text confirms a skip. Capitals, spacing and a closing full stop are what a
+ * phone keyboard changes on its own, so none of them count against it.
+ */
+export function isSkipPhrase(text: string): boolean {
+  const plain = (s: string) => s.trim().replace(/\s+/g, " ").replace(/[.!]+$/, "").toLowerCase();
+  return plain(text) === plain(SKIP_PHRASE);
+}
+
 /**
  * Which habit the tracker asks about when its page opens.
  *

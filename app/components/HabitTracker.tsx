@@ -32,6 +32,8 @@ import {
   loginReflectionToShow,
   reflectionSheetDates,
   sameReflectionPrompt,
+  isSkipPhrase,
+  SKIP_PHRASE,
 } from "@/lib/login-reflection";
 
 const PST = "America/Los_Angeles";
@@ -525,12 +527,15 @@ function ReflectionModal({
   onDismiss: () => void;
 }) {
   const [text, setText] = useState("");
+  // Skipping excuses the days, so it takes typing the sentence out rather than one tap.
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const [skipText, setSkipText] = useState("");
   useEffect(() => {
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = ""; };
   }, []);
 
-  // A required prompt can't be closed: it is answered with a sentence, or with "I skipped this
+  // A required prompt can't be closed: it is answered with a sentence, or with "I skipped
   // on purpose" for a miss that was deliberate. It never checks a habit in. An optional prompt
   // closes freely with "Not now".
   const short = text.trim().length < MIN_REFLECTION_CHARS;
@@ -563,57 +568,102 @@ function ReflectionModal({
 
         <p className="text-sm text-gray-700">{reflectionPromptText(prompt)}</p>
 
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={
-            prompt.required
-              ? "A sentence is plenty - what actually happened?"
-              : "Optional - just thinking out loud is enough"
-          }
-          rows={3}
-          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-900 placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-gray-300"
-          autoFocus
-        />
-
-        {coveredDays > 1 && (
-          <p className="text-xs text-gray-400 -mt-2">
-            {coveredDays === 2 ? "This covers both days." : `This covers all ${coveredDays} days.`}
-          </p>
-        )}
-
-        <div className="flex flex-col gap-2">
-          <button
-            onClick={() => onSubmit(text)}
-            disabled={blocked || !text.trim() || saving}
-            className="w-full bg-gray-900 text-white rounded-xl py-2 text-sm font-medium hover:bg-gray-700 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+        {confirmingSkip ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (isSkipPhrase(skipText) && !saving) onSkip();
+            }}
           >
-            Save
-          </button>
-          {prompt.required ? (
-            <>
-              {blocked && (
-                <p className="text-xs text-gray-400 text-center">
-                  A sentence is enough to save this.
-                </p>
-              )}
-              <button
-                onClick={onSkip}
-                disabled={saving}
-                className="text-xs text-gray-500 hover:text-gray-700 underline transition-colors disabled:opacity-50"
-              >
-                I skipped this on purpose
-              </button>
-            </>
-          ) : (
+            <label htmlFor="skip-confirm" className="text-xs text-gray-500">
+              Type <span className="font-medium text-gray-900">{SKIP_PHRASE}</span> to confirm.
+            </label>
+            <input
+              id="skip-confirm"
+              value={skipText}
+              onChange={(e) => setSkipText(e.target.value)}
+              autoComplete="off"
+              enterKeyHint="done"
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-300"
+              autoFocus
+            />
+            {coveredDays > 1 && (
+              <p className="text-xs text-gray-400">
+                {coveredDays === 2 ? "This covers both days." : `This covers all ${coveredDays} days.`}
+              </p>
+            )}
+
             <button
-              onClick={onDismiss}
-              className="text-xs text-gray-400 hover:text-gray-600 underline transition-colors"
+              type="submit"
+              disabled={!isSkipPhrase(skipText) || saving}
+              className="w-full bg-gray-900 text-white rounded-xl py-2 text-sm font-medium hover:bg-gray-700 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
             >
-              Not now
+              Confirm skip
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => setConfirmingSkip(false)}
+              className="text-xs text-gray-500 hover:text-gray-700 underline transition-colors"
+            >
+              Back
+            </button>
+          </form>
+        ) : (
+          <>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={
+                prompt.required
+                  ? "A sentence is plenty - what actually happened?"
+                  : "Optional - just thinking out loud is enough"
+              }
+              rows={3}
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-900 placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-gray-300"
+              autoFocus
+            />
+
+            {coveredDays > 1 && (
+              <p className="text-xs text-gray-400 -mt-2">
+                {coveredDays === 2 ? "This covers both days." : `This covers all ${coveredDays} days.`}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => onSubmit(text)}
+                disabled={blocked || !text.trim() || saving}
+                className="w-full bg-gray-900 text-white rounded-xl py-2 text-sm font-medium hover:bg-gray-700 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+              >
+                Save
+              </button>
+              {prompt.required ? (
+                <>
+                  {blocked && (
+                    <p className="text-xs text-gray-400 text-center">
+                      A sentence is enough to save this.
+                    </p>
+                  )}
+                  <button
+                    onClick={() => setConfirmingSkip(true)}
+                    disabled={saving}
+                    className="text-xs text-gray-500 hover:text-gray-700 underline transition-colors disabled:opacity-50"
+                  >
+                    I skipped on purpose
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={onDismiss}
+                  className="text-xs text-gray-400 hover:text-gray-600 underline transition-colors"
+                >
+                  Not now
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

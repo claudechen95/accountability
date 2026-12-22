@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isSkipPhrase,
   loginReflectionToShow,
   pickLoginReflection,
   reflectionSheetDates,
@@ -110,5 +111,19 @@ describe("sameReflectionPrompt", () => {
     expect(reflectionSheetDates(missed)).toEqual(["2026-08-25"]);
     expect(reflectionSheetDates(behind)).toEqual(["2026-08-25"]);
     expect(reflectionSheetDates({ ...behind, date: null })).toEqual([]);
+  });
+});
+
+describe("isSkipPhrase", () => {
+  it("accepts the sentence however a phone keyboard capitalises and punctuates it", () => {
+    for (const text of ["I skipped on purpose", "i skipped on purpose", "  I Skipped on purpose. "]) {
+      expect(isSkipPhrase(text)).toBe(true);
+    }
+  });
+
+  it("refuses anything short of the whole sentence", () => {
+    for (const text of ["", "skip", "I skipped", "I skipped this on purpose", "I skipped on purpos", "I skipped on purpose because"]) {
+      expect(isSkipPhrase(text)).toBe(false);
+    }
   });
 });

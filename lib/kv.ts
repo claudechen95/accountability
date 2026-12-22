@@ -1943,7 +1943,7 @@ export async function saveReflection(
 export const SKIPPED_ON_PURPOSE = "Skipped on purpose.";
 
 /**
- * "I skipped this on purpose": the other way to answer a required reflection prompt. The days
+ * "I skipped on purpose": the other way to answer a required reflection prompt. The days
  * are filed as answered (so nothing asks again and the grid rings them) and excused, so a
  * deliberate miss neither breaks the streak nor counts against the habit. Days that already
  * carry a reflection are left exactly as they were.
