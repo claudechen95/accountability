@@ -1218,6 +1218,7 @@ async function buildHistory(
 
 /** One habit's entry in the history page's payload. */
 export interface GoalHistory {
+  paused: boolean; // under an open pause today
   goal: Goal;
   entries: Awaited<ReturnType<typeof getHistory>>;
   streak: number;
@@ -1307,6 +1308,7 @@ export async function getGoalHistories(userId?: string): Promise<GoalHistory[]> 
 
       return {
         goal,
+        paused: isPausedOn(goal.id, getTodayDate(), windows),
         entries,
         streak,
         reflections,

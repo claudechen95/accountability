@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from "vitest";
 import { fakeRedis } from "./redis-fake";
 import { PATCH } from "@/app/api/goals/route";
-import { getNudgeCandidates, getGoalStatuses, getActiveVacation, getStreak } from "@/lib/kv";
+import { getNudgeCandidates, getGoalStatuses, getActiveVacation, getStreak, getGoalHistories } from "@/lib/kv";
 import { getPendingNudges } from "@/lib/nudges";
 import type { Goal } from "@/lib/types";
 
@@ -43,6 +43,14 @@ describe("pausing a habit", () => {
     const pending = getPendingNudges(candidates, 3, 22 * 60).map((n) => n.id); // Wed, 22:00
     expect(pending).toContain("read");
     expect(pending).not.toContain("gym");
+  });
+
+  it("flags the habit in the history payload until it is resumed", async () => {
+    const flags = async () => (await getGoalHistories(U)).filter((h) => h.paused).map((h) => h.goal.id);
+    await patch({ goalId: "gym", pause: "pause" });
+    expect(await flags()).toEqual(["gym"]);
+    await patch({ goalId: "gym", pause: "resume" });
+    expect(await flags()).toEqual([]);
   });
 
   it("is not a vacation trip", async () => {

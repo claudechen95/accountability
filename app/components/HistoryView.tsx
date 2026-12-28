@@ -24,6 +24,7 @@ interface HistoryEntry {
 
 interface GoalHistory {
   goal: Goal;
+  paused: boolean;
   entries: HistoryEntry[];
   streak: number;
   reflections: Record<string, string>;
@@ -600,6 +601,51 @@ function GraduatedSection({ histories }: { histories: GoalHistory[] }) {
   );
 }
 
+/**
+ * Paused habits, grouped like the graduated ones. A paused habit still takes check-ins, so unlike
+ * a graduated card these keep their backfill.
+ */
+function PausedSection({
+  histories,
+  onBackfill,
+}: {
+  histories: GoalHistory[];
+  onBackfill: (goalId: string, period: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <section className="pt-2">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 transition-colors"
+      >
+        <span aria-hidden>⏸️</span>
+        <span>Paused · {histories.length}</span>
+        <svg
+          className={`w-3 h-3 transition-transform duration-200 ${open ? "" : "-rotate-90"}`}
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          aria-hidden
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 4.5L6 7.5L9 4.5" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="space-y-4 mt-3">
+          {histories.map((gh) => (
+            <GoalHistoryCard key={gh.goal.id} goalHistory={gh} onBackfill={onBackfill} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function fmtMonthDay(date: string): string {
   return new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
@@ -727,9 +773,10 @@ export function HistoryPage({
       .catch(() => {});
   }, [q]);
 
-  // Graduated habits sink below the tracked ones rather than sitting wherever storage order puts
-  // them, the same way the home screen lifts them out of the list onto the trophy shelf.
-  const tracked = history.filter((gh) => !gh.goal.graduatedAt);
+  // Paused and graduated habits are grouped below the tracked ones rather than sitting wherever
+  // storage order puts them, the same way the home screen lifts them out of the list.
+  const tracked = history.filter((gh) => !gh.goal.graduatedAt && !gh.paused);
+  const paused = history.filter((gh) => !gh.goal.graduatedAt && gh.paused);
   const graduated = history.filter((gh) => gh.goal.graduatedAt);
 
   const loadHistory = useCallback(() => {
@@ -780,7 +827,7 @@ export function HistoryPage({
       });
       if (!res.ok) throw new Error("Backfill failed");
       setBackfillTarget(null);
-      setLoading(true);
+      // No loading skeleton: it would unmount the groups and close the one being filled in.
       loadHistory();
     } catch {
       setBackfillError("Couldn't save that. Try again.");
@@ -814,6 +861,7 @@ export function HistoryPage({
           {tracked.map((gh) => (
             <GoalHistoryCard key={gh.goal.id} goalHistory={gh} onBackfill={handleBackfill} />
           ))}
+          {paused.length > 0 && <PausedSection histories={paused} onBackfill={handleBackfill} />}
           {graduated.length > 0 && <GraduatedSection histories={graduated} />}
           {vacationHistory.length > 0 && (
             <VacationHistorySection
