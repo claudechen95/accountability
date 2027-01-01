@@ -1038,7 +1038,7 @@ export function HomePage({
   const promptAdvance = useRef(false);
   const reflectionsAnswered = useRef(new Set<string>());
   const [moodModalOpen, setMoodModalOpen] = useState(false);
-  const [hideDone, setHideDone] = useState(false);
+  const [hideDone, setHideDone] = useState(true);
   const [vacation, setVacation] = useState<VacationWindow | null>(initialVacation?.active ?? null);
   const [upcomingVacation, setUpcomingVacation] = useState<VacationWindow | null>(
     initialVacation?.upcoming ?? null
